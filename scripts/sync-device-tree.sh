@@ -89,12 +89,17 @@ rsync -a --delete \
       --exclude 'face/prebuilt/**' \
       --exclude '/gk3core/' \
       --exclude 'prebuilt-apps/fcitx5/*.apk' \
+      --exclude 'prebuilt-apps/catshare/*.apk' \
       -e "$SSH" "$SRC/" "$DST/"
-ok "device/ 已同步（不动 adb_keys / firmware / hexagonrpcd-root / prebuilt-boot / prebuilt-gk3boot / effects/prebuilt / micarray/prebuilt / denoise/prebuilt / face/prebuilt / gk3core / fcitx5 APK）"
+ok "device/ 已同步（不动 adb_keys / firmware / hexagonrpcd-root / prebuilt-boot / prebuilt-gk3boot / effects/prebuilt / micarray/prebuilt / denoise/prebuilt / face/prebuilt / gk3core / fcitx5 APK / CatShare APK）"
 # fcitx5 APK 不入库（.gitignore）。2026-10-25 踩到：从一个新 worktree 同步时，本机没有这个 APK，
 #   上面的 --delete 把构建机上那份删了（第 3b2 步才发现）。所以它也排除在 --delete 之外，本机有就单独补过去。
 if [ -f "$SRC/prebuilt-apps/fcitx5/fcitx5-android-arm64-v8a.apk" ]; then
     rsync -a -e "$SSH" "$SRC/prebuilt-apps/fcitx5/fcitx5-android-arm64-v8a.apk" "$DST/prebuilt-apps/fcitx5/"
+fi
+# CatShare的APK同理：不入库，排除在--delete之外，本机有就单独补过去。
+if [ -f "$SRC/prebuilt-apps/catshare/CatShare.apk" ]; then
+    rsync -a -e "$SSH" "$SRC/prebuilt-apps/catshare/CatShare.apk" "$DST/prebuilt-apps/catshare/"
 fi
 
 echo "═══ 2. prebuilt-boot 单独同步，【不带 --delete】═══"
@@ -301,6 +306,22 @@ elif [ "${GK3_ALLOW_NO_FCITX5:-0}" = 1 ]; then
 else
     if [ -n "$got" ]; then why="sha256 不符（${got}）"; else why="缺失"; fi
     die "构建机上的 fcitx5-android APK $why —— 取法见 prebuilt-apps/fcitx5/README.md；确实不要它就设 GK3_ALLOW_NO_FCITX5=1"
+fi
+
+echo "═══ 3b3. 断言：互传应用CatShare的APK在、且是钉住的那一份 ═══"
+# 来源与版本见prebuilt-apps/catshare/README.md，期望值入库在.sha256里。不在时device.mk的wildcard会静默不带，
+# 确实不要就设GK3_ALLOW_NO_CATSHARE=1（同时构建时设GAOKUN3_WITH_CATSHARE=false）。APK不符时一律中止：
+# device.mk只看文件是否存在，不符的APK同样会装成特权应用，申请白名单以外的特权权限时系统无法完成启动。
+CATSHARE_SHA=$(cut -d' ' -f1 "$SRC/prebuilt-apps/catshare/CatShare.apk.sha256")
+got=$($SSH "vahiru@$HOST" 'sha256sum ~/crdroid/device/huawei/gaokun3/prebuilt-apps/catshare/CatShare.apk 2>/dev/null | cut -d" " -f1' || true)
+if [ "$got" = "$CATSHARE_SHA" ]; then
+    ok "CatShare的APK在（${CATSHARE_SHA:0:16}）"
+elif [ -n "$got" ]; then
+    die "构建机上的CatShare APK sha256不符（${got}）——请按prebuilt-apps/catshare/README.md放入钉住的版本，或删除构建机上的APK"
+elif [ "${GK3_ALLOW_NO_CATSHARE:-0}" = 1 ]; then
+    echo "· 构建机上没有CatShare的APK，GK3_ALLOW_NO_CATSHARE=1 ⇒ 这一版不带互传应用"
+else
+    die "构建机上没有CatShare的APK——取法见prebuilt-apps/catshare/README.md；确实不要它就设GK3_ALLOW_NO_CATSHARE=1"
 fi
 
 echo "═══ 3c. 断言：统一启动入口 gk3boot.efi 在、version 与二进制里嵌的版本串一致 ═══"
