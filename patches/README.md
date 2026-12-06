@@ -28,6 +28,7 @@
 | [`android/vendor-gapps/`](android/vendor-gapps/) | MindTheGapps `vendor/gapps`（可选，未同步时跳过） | [`scripts/crdroid-tree-fixes.py`](../scripts/crdroid-tree-fixes.py) | 去掉Google开机向导，以及与crDroid模块名、安装路径冲突的`libjni_latinimegoogle`、`google.xml`与`gms_fsverity_cert.der` |
 | [`android/build-make/`](android/build-make/) | crDroid `build/make` | [`scripts/crdroid-tree-fixes.py`](../scripts/crdroid-tree-fixes.py) | 构建指纹的变体段为`user`，与`ro.build.type`一致 |
 | [`android/frameworks-av/`](android/frameworks-av/) | crDroid `frameworks/av`（Codec2） | [`scripts/crdroid-tree-fixes.py`](../scripts/crdroid-tree-fixes.py) | 没有ION时，由gralloc分配的线性块照常映射 |
+| [`android/packages-modules-intentresolver/`](android/packages-modules-intentresolver/) | crDroid `packages/modules/IntentResolver` | [`scripts/crdroid-tree-fixes.py`](../scripts/crdroid-tree-fixes.py) | 分享界面支持默认固定的应用（由RRO配置，用户取消固定后不再恢复） |
 | [`android/packages-modules-wifi/`](android/packages-modules-wifi/) | crDroid `packages/modules/Wifi` | [`scripts/crdroid-tree-fixes.py`](../scripts/crdroid-tree-fixes.py) | 软件PNO只由overlay开启、新网络默认使用按网络固定的随机MAC地址 |
 | [`android/frameworks-opt-net-wifi/`](android/frameworks-opt-net-wifi/) | crDroid `frameworks/opt/net/wifi`（WifiTrackerLib） | [`scripts/crdroid-tree-fixes.py`](../scripts/crdroid-tree-fixes.py) | 没有保存配置的网络默认显示按网络固定的随机MAC地址 |
 | [`android/minigbm/`](android/minigbm/) | AOSP `external/minigbm` | [`scripts/crdroid-tree-fixes.py`](../scripts/crdroid-tree-fixes.py) | 所有平台的P010缓冲区均可用于显示 |
