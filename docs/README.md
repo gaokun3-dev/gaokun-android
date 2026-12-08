@@ -50,6 +50,7 @@
 | [dev/sensors-ssc-protocol.md](dev/sensors-ssc-protocol.md) | SLPI传感器中枢（SSC）QMI over QRTR与Protobuf协议规格、`hexagonrpcd`文件服务及`ambient_light`流类型约束 |
 | [dev/fingerprint-driver-design.md](dev/fingerprint-driver-design.md) | 侧边指纹（FocalTech `FTE7001`、Goodix `GDIX5125`）：TrustZone QSEECOM TA加载、固定ioctl驱动与用户态HAL的分工 |
 | [dev/fingerprint-machine-check-2026-10-30.md](dev/fingerprint-machine-check-2026-10-30.md)、[dev/crdroid-fingerprint-machine-check-2026-11-01.md](dev/crdroid-fingerprint-machine-check-2026-11-01.md) | 指纹实机记录：TA命令收发与首帧取图；crDroid候选的构建、部署与录入解锁 |
+| [dev/gk3boot-single-entry.md](dev/gk3boot-single-entry.md) | gk3boot单入口重构方案：systemd-boot只选系统、Android收进固定路径的`gk3boot.efi`、可触摸的开机菜单、第三方Recovery与救援系统收口、开机画面衔接、OneShot试启动更新；附UEFI阶段按键/BGRT/触摸/开机时间线的实测 |
 | [dev/release-checklist.md](dev/release-checklist.md) | 候选版与正式版发布回归测试清单（自动检查 / 核心冒烟 / 按改动触发专项 / 日常观察与按需测量 / 宿主机发版核对） |
 | [dev/hw/README.md](dev/hw/README.md) | 硬件原始转储：后摄模组EEPROM镜像与[BIOS 2.16解包工具及清单](dev/hw/bios-2.16/README.md) |
 | [dev/fingerprint/README.md](dev/fingerprint/README.md) | 指纹Windows侧专有二进制本地逆向报告目录说明 |
