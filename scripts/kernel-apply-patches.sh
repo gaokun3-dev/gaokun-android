@@ -81,6 +81,7 @@ KPATCHES=(
 
     # ─── 3. kernel/wifi：ath11k、mac80211 与 MHI ───
     # 0012–0026 叠在 0002–0011 之上（0017、0023 修改 0011 引入的辅助函数；0025 覆盖 0023–0024 之后的失败路径）。
+    # 0030 依赖 0029 在启动时清零客户端计数，并在 0017 的崩溃恢复退避中释放唤醒源；0031 修改 0010 引入的WoW拒绝处理。
     kernel/wifi/0001-bus-mhi-keep-firmware-images-across-power-cycles-for-ath11k.patch
     kernel/wifi/0002-wifi-ath11k-keep-the-HAL-when-crash-recovery-fails.patch
     kernel/wifi/0003-wifi-ath11k-dont-reap-rings-that-crash-recovery-frees-on-suspend.patch
@@ -109,6 +110,9 @@ KPATCHES=(
     kernel/wifi/0026-wifi-ath11k-handle-a-failed-power-up-in-a-reset.patch
     kernel/wifi/0027-wifi-ath11k-keep-the-system-awake-briefly-after-a-WoW-wakeup.patch
     kernel/wifi/0028-wifi-ath11k-report-the-boottime-of-beacons-and-probe-responses.patch
+    kernel/wifi/0029-wifi-ath11k-reset-ar-num_stations-on-hardware-start.patch
+    kernel/wifi/0030-wifi-ath11k-keep-the-system-awake-while-an-access-point-has-clients.patch
+    kernel/wifi/0031-wifi-ath11k-keep-an-access-point-up-when-the-firmware-declines-WoW.patch
 
     # ─── 4. kernel/ec-usb：华为高鲲 EC、电池、Type-C UCSI、USB Gadget、xHCI 与 dwc3 ───
     # 0009 与 USB 端口 HAL（device/huawei/gaokun3/usb）配套；0010 与 kernel/dts/0015 配套；
