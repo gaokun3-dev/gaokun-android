@@ -184,15 +184,15 @@ Live安装器启动时通常会把安装文件全部读入内存，此后可以�
 
    如电脑同时连接了多台adb设备，请先运行`adb devices`查看设备序列号，并将其作为参数传入脚本。这个ID存放在Google Play服务的私有目录中，读取需要root权限。请先安装ReSukiSU管理器，为Shell授予root权限，脚本会自动使用它。adb的设置方法见[常见问题](FAQ.zh-CN.md)。
 3. 用同一个Google账号打开<https://www.google.com/android/uncertified/>，填入这个ID并登记。
-4. 等待几分钟，然后清除Google Play商店的存储数据（也可以运行`adb shell pm clear com.android.vending`）。
+4. 在电脑上运行以下命令，让平板立即获取登记结果。与第2步一样需要root权限，请先解锁平板；如电脑同时连接了多台adb设备，请在`adb`后加上`-s <设备序列号>`：
 
-登记之后，如果Play商店或Google应用打开时仍然提示设备未经认证，是因为应用仍在使用之前缓存的认证结果。可以删除缓存的认证结果后重新打开应用，与第2步一样需要root权限。请先解锁平板，然后在电脑上运行：
+   ```sh
+   adb shell "su -c 'am broadcast -a android.server.checkin.CHECKIN_NOW -n com.google.android.gms/.checkin.CheckinServiceImposeReceiver; sleep 15; am force-stop com.android.vending; am force-stop com.google.android.gms; rm -f /data/data/com.google.android.gms/files/gmscompliance/shared/cache.pb /data/data/com.android.vending/cache/gmscompliance.pb; monkey -p com.android.vending -c android.intent.category.LAUNCHER 1'"
+   ```
 
-```sh
-adb shell "su -c 'rm -f /data/data/com.google.android.gms/files/gmscompliance/shared/cache.pb /data/data/com.android.vending/cache/gmscompliance.pb; am force-stop com.google.android.gms; am force-stop com.android.vending; monkey -p com.android.vending -c android.intent.category.LAUNCHER 1'"
-```
+   Google Play服务只在与Google服务器进行checkin时获取登记结果，自动checkin每隔数天进行一次；在此之前，Play商店和Google应用会继续使用之前缓存的认证结果。这条命令会立即进行一次checkin，约15秒后删除缓存的认证结果，并在平板上打开Play商店。
 
-命令执行后，平板上会打开Play商店，并在几秒内获取新的认证结果。如果仍然提示未经认证，或者之后再次出现，重新运行这条命令即可。Google应用出现同样的问题时，把命令中的`com.android.vending`全部替换为`com.google.android.googlequicksearchbox`。
+如果Play商店仍然提示设备未经认证，或者之后再次出现，请等待几分钟后重新运行这条命令。多次运行后仍然提示时，请重新运行第2步的脚本，确认读出的ID与登记时填写的一致。Google应用出现同样的问题时，把命令中的`com.android.vending`全部替换为`com.google.android.googlequicksearchbox`。
 
 恢复出厂设置或清除Google Play服务的数据之后，ID会改变，需要重新登记。
 

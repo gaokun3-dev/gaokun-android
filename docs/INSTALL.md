@@ -184,15 +184,15 @@ This system is not on Google's list of certified devices, so the Play Store show
 
    If multiple adb devices are connected, run `adb devices` first and pass the tablet's serial number as an argument to the script. The ID is stored in Google Play services' private directory, so reading it needs root. Install the ReSukiSU manager first and grant root to Shell; the script uses it automatically. For setting up adb, see the [FAQ](FAQ.md).
 3. With the same Google account, open <https://www.google.com/android/uncertified/>, enter the ID and register it.
-4. Wait a few minutes, then clear the Google Play Store's storage (or run `adb shell pm clear com.android.vending`).
+4. Run the following command on the computer so that the tablet obtains the registration result right away. As in step 2, this needs root; unlock the tablet first. If multiple adb devices are connected, add `-s <serial>` after `adb`:
 
-If, after registering, the Play Store or the Google app still reports that the device is not certified when opened, the app is still using a certification result it cached earlier. Delete the cached result and open the app again; as in step 2, this needs root. Unlock the tablet first, then run on the computer:
+   ```sh
+   adb shell "su -c 'am broadcast -a android.server.checkin.CHECKIN_NOW -n com.google.android.gms/.checkin.CheckinServiceImposeReceiver; sleep 15; am force-stop com.android.vending; am force-stop com.google.android.gms; rm -f /data/data/com.google.android.gms/files/gmscompliance/shared/cache.pb /data/data/com.android.vending/cache/gmscompliance.pb; monkey -p com.android.vending -c android.intent.category.LAUNCHER 1'"
+   ```
 
-```sh
-adb shell "su -c 'rm -f /data/data/com.google.android.gms/files/gmscompliance/shared/cache.pb /data/data/com.android.vending/cache/gmscompliance.pb; am force-stop com.google.android.gms; am force-stop com.android.vending; monkey -p com.android.vending -c android.intent.category.LAUNCHER 1'"
-```
+   Google Play services obtains the registration result only when it checks in with Google's servers, which it does on its own every few days; until then, the Play Store and the Google app keep using the certification result they cached earlier. The command starts a check-in right away and, about 15 seconds later, deletes the cached certification result and opens the Play Store on the tablet.
 
-The Play Store then opens on the tablet and obtains a new certification result within a few seconds. If it still reports that the device is not certified, or the message appears again later, run the command again. If the Google app shows the same message, replace every `com.android.vending` in the command with `com.google.android.googlequicksearchbox`.
+If the Play Store still reports that the device is not certified, or the message appears again later, wait a few minutes and run the command again. If it keeps appearing after several attempts, run the script from step 2 again and make sure that the ID it shows matches the one you registered. If the Google app shows the same message, replace every `com.android.vending` in the command with `com.google.android.googlequicksearchbox`.
 
 After a factory reset, or after clearing Google Play services' data, the ID changes and has to be registered again.
 

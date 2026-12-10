@@ -26,7 +26,6 @@ if (-not (Get-Command adb -ErrorAction SilentlyContinue)) {
 }
 
 $AdbPrefix = if ([string]::IsNullOrEmpty($Ser)) { @() } else { @("-s", $Ser) }
-$AdbCmdText = if ([string]::IsNullOrEmpty($Ser)) { "adb" } else { "adb -s $Ser" }
 
 function Invoke-Adb {
     param([string[]]$Arguments)
@@ -128,8 +127,7 @@ Write-Host @"
 请使用该设备上登录的同一Google账号访问以下页面进行登记：
     https://www.google.com/android/uncertified/
 
-登记后通常需数分钟至数小时生效；随后请清除Google Play商店的存储数据并重新打开：
-    $AdbCmdText shell pm clear com.android.vending
+登记完成后，请按安装说明中“此设备未经Play保护机制认证”一节的第4步操作，让平板立即获取登记结果。
 
 注意：
   - 恢复出厂设置或清除Google Play服务数据后，Android ID会变更，需重新登记。
