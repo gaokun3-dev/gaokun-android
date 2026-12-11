@@ -26,6 +26,7 @@
 | 部分 | 位置 | 说明 |
 |---|---|---|
 | 从片驱动 | `patches/kernel/input/0011` | `drivers/input/touchscreen/himax_hx83121a_pen.c`，帧经`/dev/gk3_pen`交给`gk3pend` |
+| 手指处的锚点 | `patches/kernel/input/0027` | `himax-spi`每帧导出判为触摸的单元与状态字24，从片驱动据此拦下落在手指上的锚点 |
 | 设备树 | `patches/kernel/dts/0013` | 启用`&spi20`与引脚，挂载从片节点`pen@0` |
 | 休眠恢复 | `patches/kernel/input/0022`、`BoardConfig.mk` | `usbhid.quirks=0x12d1:0x10b8:0x21000000`（`HID_QUIRK_IDLE_ON_RESUME`） |
 | 守护进程 | `device/huawei/gaokun3/stylus/` | `gk3pend`（服务`vendor.gk3pend`），解算与系数说明见`stylus/solver.h` |
@@ -53,12 +54,14 @@
 * **面板列间距、列读出时差与强峰区域**：
   * **列间距**：BOE屏两端变宽、中间变窄，CSOT屏相反。`gk3pend`读取设备树中面板的`compatible`自动选表（日志打印`column pitch boe|csot|even`）。
   * **列读出时差**：从片偶数列比奇数列晚约1 ms读出，导致斜线出现周期一到两列的规则波浪。`pos_skew()`按采样时隙的速度补偿时差，不增加延迟。
+* **手指处的锚点不当作笔**：插着充电器时，充电器的共模噪声会经由按在屏上的手进入面板，从片可能在手指正下方报出笔锚点，每秒数次，每次约40毫秒。`gk3pend`若把它当作悬停的笔，Android就会取消同一窗口的手指触摸，表现为断触。主片与从片的单元编号相同（40×60），`patches/kernel/input/0027`让`himax-spi`每帧记下达到触摸阈值（`macro_threshold`）的单元，以及状态字24（Windows驱动在它达到3000时丢弃这一帧的笔数据）。从片驱动只检查`gk3pend`会当作笔的帧（TX1中心值不低于200）：TX1锚点所在的单元被主片判为触摸，或状态字24达到3000时，把交给`/dev/gk3_pen`的这一帧的两个锚点都改为`0x00FF`（无笔）。笔尖不可能与手指在同一处：这类锚点落在手指信号最强的单元上，而在手指旁书写的笔，锚点在手指的触摸单元之外，却常常只差一格，所以默认只检查锚点所在的那一格（`touch_radius`为0；改为1时，手指周围约1.5厘米内将无法书写）。手指有时晚一两帧才出现在主片的帧中，所以刚进入感应范围的笔要等主片再出`entry_frames`（默认2）帧才上报，锚点连续出现时最多等50毫秒，首次悬停的上报因此推迟一到两个主片帧。是否在感应范围内按`gk3pend`自己的规则判断（150毫秒内有锚点通过，且此后不含笔的帧没有让它松开笔），所以`gk3pend`仍认为在范围内的笔不会被再次拦下；锚点与上一个锚点相距超过4格时视为另一处的新锚点。主片超过50毫秒没有新帧时（熄屏、重新初始化，以及IDLE期间的大部分时间）不做这项检查。
   * **未刷新帧与强峰区域**：`stale_frame()`跳过中心3×3读数未刷新的帧（最多连跳一帧）。CSOT屏部分行存在整行同相波动噪声，默认启用只取四连通高值单元的"强峰区域"以减小行噪声混入；BOE屏上保持原区域算法。
 
 ## 已知限制
 
 * **防误触**：笔在感应范围内时Android会屏蔽同窗口的手指触摸；笔离开感应范围但手掌仍搭在屏上时，由触摸驱动在“设置 → 显示 → 防误触模式”开启（`daily`预设）下的[手掌识别](palm-rejection.md)处理。
 * **边缘与斜线细小起伏**：离屏幕边缘约2 mm内的坐标会被压向边线；慢速用尺画斜线仍有约±0.1 mm随倾角变化的格内误差，单一修正表无法消除。
+* **笔尖与手指重叠**：笔尖落在主片判为触摸的单元上时（例如紧贴手指或手掌的边缘书写），这一帧不作为笔上报。
 * **CSOT屏行噪声**：在一台CSOT屏上测得第12–19行原始噪声约为其余行的2倍，强峰区域可减轻但无法完全消除。
 * **离位判读**：`0x09`由1变为0同时出现在“充满停充”和“笔离开充电位”两种情形，其后的`0x72`变化也几乎相同，主机侧没有独立的离位信号；`0x09`与`0x72`的先后顺序存在反例，不能作为判据。
 * **`0x72`不是在位标志**：它是`PEN_CUR_STATUS`模式位，笔离机静置时仍会在`0x01`与`0x02`之间变化。
@@ -66,6 +69,6 @@
 
 ## 调试
 
-* **日志与统计**：`gk3pend`日志输出在`dmesg`（含面板类型、电量、重握手、设置变更）；从片计数见`/sys/kernel/debug/gk3_pen/stats`，驱动参数在`/sys/module/himax_hx83121a_pen/parameters/`。
+* **日志与统计**：`gk3pend`日志输出在`dmesg`（含面板类型、电量、重握手、设置变更）；从片计数见`/sys/kernel/debug/gk3_pen/stats`，驱动参数在`/sys/module/himax_hx83121a_pen/parameters/`。`stats`中`anchors`一行是锚点的计数（`passed`为通过，`weak`为中心值低于200、未做检查；`touch`为落在触摸单元上，`noise`为状态字24达到上限，`entry`为进入感应范围时的等待），`/sys/kernel/debug/gk3_pen/ring`中各帧的`flags`以bit1–bit3标明拦截原因；把`touch_radius`设为-1、`entry_frames`设为0即可关闭手指处的检查与进入时的等待。
 * **休眠恢复检查**：`/sys/module/usbhid/parameters/quirks`应含`0x12d1:0x10b8:0x21000000`，`/sys/bus/usb/devices/3-3/quirks`应为`0x0`；`hidraw`无压感报文时检查`dmesg`有无`SET_IDLE on resume failed`。
 * **手动调参与录制**：`stop vendor.gk3pend`后以root运行`/vendor/bin/gk3pend`（`-pf`调滤波、`-sk`调列时差、`-ns`禁跳帧、`-pr`/`-lr`切换峰值区域、`-rec FILE`录制原始帧），测试完毕后`start vendor.gk3pend`。
