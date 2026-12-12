@@ -1,0 +1,242 @@
+From: Akisaira <akisaira@outlook.com>
+Subject: [PATCH] audio: aidl: primary: pick the fallback ALSA device by connection type and jack
+
+The SC8280XP sound card of this device has two DisplayPort outputs, each
+with its own playback PCM and its own ALSA jack control ("DP0 Jack",
+"DP1 Jack") that is on while an audio-capable sink is connected. A
+DisplayPort sink reaches the framework as an HDMI device, which is
+connected with an empty address like the other wired devices, so the
+stream gets no CARD_<n>_DEV_<m> selector and falls back to
+ro.vendor.audio.primary.alsa.<type>, which names a single PCM. That
+property is also too broad for HDMI: HDMI is AudioDeviceType::OUT_DEVICE
+with the "hdmi" connection, a type that line outputs and USB devices
+share.
+
+When the device has a connection type, look up
+ro.vendor.audio.primary.alsa.<type>.<connection> before
+ro.vendor.audio.primary.alsa.<type>, and accept a comma-separated list of
+CARD_<n>_DEV_<m> entries, each optionally followed by @<jack>, the name
+of an ALSA jack on card <n>. ALSA names the boolean control of a jack
+"<jack> Jack"; the property gives the jack name alone because values set
+from the product makefiles cannot contain spaces:
+
+  ro.vendor.audio.primary.alsa.out_device.hdmi=CARD_0_DEV_4@DP0,CARD_0_DEV_5@DP1
+
+The first entry whose jack is on, or that names no jack, is used; if
+there is none, the first entry. Malformed entries are skipped
+with a warning, and a property without a usable entry is ignored. A
+single entry without a jack control gives the same device as before. The
+device is now resolved before the stream lock is taken: reading the jack
+controls opens the card's mixer, and the worker takes that lock before
+every playback transfer.
+
+Origin: local
+Upstream-Status: Inappropriate [device-specific HAL configuration]
+---
+ audio/aidl/default/primary/StreamPrimary.cpp | 160 ++++++++++++++++++-
+ 1 file changed, 152 insertions(+), 8 deletions(-)
+
+diff --git a/audio/aidl/default/primary/StreamPrimary.cpp b/audio/aidl/default/primary/StreamPrimary.cpp
+index 4fdc7ce..7ba47fe 100644
+--- a/audio/aidl/default/primary/StreamPrimary.cpp
++++ b/audio/aidl/default/primary/StreamPrimary.cpp
+@@ -19,7 +19,11 @@
+ #include <algorithm>
+ #include <cctype>
+ #include <cstdio>
++#include <map>
++#include <optional>
+ #include <string>
++#include <string_view>
++#include <vector>
+ 
+ #include <dlfcn.h>
+ 
+@@ -29,6 +33,7 @@
+ #include <audio_utils/clock.h>
+ #include <error/Result.h>
+ #include <error/expected_utils.h>
++#include <tinyalsa/mixer.h>
+ 
+ #include "core-impl/StreamPrimary.h"
+ 
+@@ -441,8 +446,12 @@ ndk::ScopedAStatus StreamPrimary::setConnectedDevices(const ConnectedDevices& de
+     }
+     {
+         const bool useStubDriver = devices.empty() || useStubStream(mIsInput, devices[0]);
++        // Resolved before taking the lock: it may read ALSA controls (see getCardAndDeviceId()),
++        // and the worker takes the lock before every playback transfer.
++        const AlsaDeviceId alsaDeviceId =
++                useStubDriver ? kStubDeviceId : getCardAndDeviceId(devices);
+         std::lock_guard l(mLock);
+-        mAlsaDeviceId = useStubDriver ? kStubDeviceId : getCardAndDeviceId(devices);
++        mAlsaDeviceId = alsaDeviceId;
+     }
+     if (!devices.empty()) {
+         auto streamDataProcessor = getContext().getStreamDataProcessor().lock();
+@@ -484,6 +493,126 @@ std::string getFallbackPropertyName(AudioDeviceType type) {
+     return "ro.vendor.audio.primary.alsa." + name;
+ }
+ 
++// The fallback properties of a device, most specific first. A device with a connection type
++// gets "<type property>.<connection in lower case>" before the type property alone:
++// AudioDeviceType::OUT_DEVICE stands for every external sink without a type of its own (HDMI
++// sinks, DisplayPort ones included, have the "hdmi" connection, line outputs "analog", USB
++// devices "usb"), so e.g. "ro.vendor.audio.primary.alsa.out_device.hdmi" applies to HDMI only.
++std::vector<std::string> getFallbackPropertyNames(const AudioDeviceDescription& description) {
++    std::vector<std::string> names;
++    const std::string typePropertyName = getFallbackPropertyName(description.type);
++    if (!description.connection.empty()) {
++        std::string connection = description.connection;
++        std::transform(connection.begin(), connection.end(), connection.begin(),
++                       [](unsigned char c) { return std::tolower(c); });
++        names.push_back(typePropertyName + "." + connection);
++    }
++    names.push_back(typePropertyName);
++    return names;
++}
++
++// One entry of a fallback property: "CARD_<n>_DEV_<m>", optionally followed by "@<jack>", the
++// name of the ALSA jack on card <n> that tells whether a sink is connected to that PCM, e.g.
++// "CARD_0_DEV_4@DP0". ALSA names the boolean control of a jack "<jack> Jack" ("DP0 Jack"); the
++// property gives the jack name alone because values set from the product makefiles cannot
++// contain spaces.
++struct AlsaDeviceCandidate {
++    std::pair<int, int> cardAndDeviceId;
++    std::string jackControl;  // "<jack> Jack", or empty if the entry names no jack.
++};
++
++std::string_view trimBlanks(std::string_view s) {
++    const size_t begin = s.find_first_not_of(" \t");
++    if (begin == std::string_view::npos) return {};
++    return s.substr(begin, s.find_last_not_of(" \t") - begin + 1);
++}
++
++// Parses the comma-separated entries of a fallback property, skipping malformed ones with a
++// warning.
++std::vector<AlsaDeviceCandidate> parseAlsaDeviceCandidates(const std::string& propertyName,
++                                                           const std::string& value) {
++    std::vector<AlsaDeviceCandidate> candidates;
++    for (size_t begin = 0; begin <= value.size();) {
++        const size_t comma = value.find(',', begin);
++        const size_t end = comma == std::string::npos ? value.size() : comma;
++        const std::string_view entry =
++                trimBlanks(std::string_view(value).substr(begin, end - begin));
++        begin = end + 1;
++        const size_t at = entry.find('@');
++        AlsaDeviceCandidate candidate;
++        if (at != std::string_view::npos) {
++            if (const std::string_view jack = trimBlanks(entry.substr(at + 1)); !jack.empty()) {
++                candidate.jackControl = std::string(jack) + " Jack";
++            }
++        }
++        if (parseCardAndDeviceId(std::string(entry.substr(0, at)), &candidate.cardAndDeviceId) &&
++            (at == std::string_view::npos || !candidate.jackControl.empty())) {
++            candidates.push_back(std::move(candidate));
++        } else {
++            LOG(WARNING) << __func__ << ": " << propertyName << ": ignoring malformed entry \""
++                         << entry << "\", expected \"CARD_<n>_DEV_<m>[@<jack>]\"";
++        }
++    }
++    return candidates;
++}
++
++// Reads boolean ALSA controls, opening the mixer of each card once.
++class AlsaControlReader {
++  public:
++    ~AlsaControlReader() {
++        for (const auto& [card, mixer] : mMixers) {
++            if (mixer != nullptr) mixer_close(mixer);
++        }
++    }
++
++    // The value of the boolean control 'name' on 'card', nothing if it cannot be read.
++    std::optional<bool> readBool(int card, const std::string& name) {
++        auto it = mMixers.find(card);
++        if (it == mMixers.end()) {
++            struct mixer* mixer = card >= 0 ? mixer_open(card) : nullptr;
++            if (mixer == nullptr) {
++                LOG(WARNING) << __func__ << ": failed to open the mixer of card " << card;
++            }
++            it = mMixers.emplace(card, mixer).first;
++        }
++        if (it->second == nullptr) return std::nullopt;
++        struct mixer_ctl* ctl = mixer_get_ctl_by_name(it->second, name.c_str());
++        if (ctl == nullptr || mixer_ctl_get_type(ctl) != MIXER_CTL_TYPE_BOOL) {
++            LOG(WARNING) << __func__ << ": card " << card << " has no boolean control \"" << name
++                         << "\"";
++            return std::nullopt;
++        }
++        if (const int value = mixer_ctl_get_value(ctl, 0); value >= 0) {
++            return value != 0;
++        }
++        LOG(WARNING) << __func__ << ": failed to read \"" << name << "\" on card " << card;
++        return std::nullopt;
++    }
++
++  private:
++    std::map<int, struct mixer*> mMixers;
++};
++
++// The first candidate that names no jack control or whose jack control is on. If there is none,
++// e.g. because no jack control can be read, the first candidate, as with a single entry.
++// 'jackStates' gets the states read, e.g. "DP0 Jack" off, "DP1 Jack" on; it stays empty if no
++// jack control had to be read.
++const AlsaDeviceCandidate& selectAlsaDeviceCandidate(
++        const std::vector<AlsaDeviceCandidate>& candidates, std::string* jackStates) {
++    AlsaControlReader controls;
++    for (const AlsaDeviceCandidate& candidate : candidates) {
++        if (candidate.jackControl.empty()) return candidate;
++        const std::optional<bool> isOn =
++                controls.readBool(candidate.cardAndDeviceId.first, candidate.jackControl);
++        if (!jackStates->empty()) *jackStates += ", ";
++        *jackStates += "\"" + candidate.jackControl + "\" " +
++                       (!isOn.has_value() ? "unreadable" : *isOn ? "on" : "off");
++        if (isOn.value_or(false)) return candidate;
++    }
++    *jackStates += "; none is on, using the first entry";
++    return candidates.front();
++}
++
+ }  // namespace
+ 
+ // static
+@@ -507,16 +636,31 @@ StreamPrimary::AlsaDeviceId StreamPrimary::getCardAndDeviceId(
+     // per-type fallback every such device lands on the single module-wide default, which cannot
+     // be right for both directions (on some platforms it has no capture PCM at all, so the
+     // headset microphone fails to open). Let the vendor provide the selector by device type.
+-    const std::string propertyName = getFallbackPropertyName(devices[0].type.type);
+-    if (const std::string selector = ::android::base::GetProperty(propertyName, "");
+-        !selector.empty()) {
+-        if (parseCardAndDeviceId(selector, &cardAndDeviceId)) {
++    // HDMI is connected with an empty address too, DisplayPort sinks included, and then one
++    // device stands for several PCMs on a platform with more than one DisplayPort output. So the
++    // vendor may list a selector for each, together with the ALSA jack that reports a sink on
++    // that output, and the first one whose jack is on is used.
++    for (const std::string& propertyName : getFallbackPropertyNames(devices[0].type)) {
++        const std::string value = ::android::base::GetProperty(propertyName, "");
++        if (value.empty()) continue;
++        const std::vector<AlsaDeviceCandidate> candidates =
++                parseAlsaDeviceCandidates(propertyName, value);
++        if (candidates.empty()) {
++            LOG(WARNING) << __func__ << ": ignoring malformed " << propertyName << "=\"" << value
++                         << "\", expected \"CARD_<n>_DEV_<m>\" entries separated by commas, each"
++                         << " optionally followed by \"@<jack>\"";
++            continue;
++        }
++        std::string jackStates;
++        cardAndDeviceId = selectAlsaDeviceCandidate(candidates, &jackStates).cardAndDeviceId;
++        if (jackStates.empty()) {
+             LOG(DEBUG) << __func__ << ": " << propertyName << " gives card id "
+                        << cardAndDeviceId.first << ", device id " << cardAndDeviceId.second;
+-            return cardAndDeviceId;
++        } else {
++            LOG(INFO) << __func__ << ": " << propertyName << ": " << jackStates << ": card id "
++                      << cardAndDeviceId.first << ", device id " << cardAndDeviceId.second;
+         }
+-        LOG(WARNING) << __func__ << ": ignoring malformed " << propertyName << "=\"" << selector
+-                     << "\", expected \"CARD_<n>_DEV_<m>\"";
++        return cardAndDeviceId;
+     }
+     return kDefaultCardAndDeviceId;
+ }

@@ -14,6 +14,8 @@
 | `hw:0,1` | `MultiMedia2` | `WSA_CODEC_DMA_RX_0` | 双路WSA8830功放（SoundWire） | 机身左右双扬声器输出 |
 | `hw:0,2` | `MultiMedia3` | `TX_CODEC_DMA_TX_3` | WCD9380/9385 ADC2 | 有线耳麦麦克风输入 |
 | `hw:0,3` | `MultiMedia4` | `VA_CODEC_DMA_TX_0` | LPASS VA Macro DMIC0–DMIC3 | 机身内置四数字麦克风阵列输入 |
+| `hw:0,4` | `MultiMedia5` | `DISPLAY_PORT_RX_0` | DP0（`mdss0_dp0`，经`usb_0`的USB-C口） | 外接显示器音频输出 |
+| `hw:0,5` | `MultiMedia6` | `DISPLAY_PORT_RX_1` | DP1（`mdss0_dp1`，经`usb_1`的USB-C口） | 外接显示器音频输出 |
 
 ### 2. 必须内建（`=y`）的内核配置
 
@@ -72,6 +74,24 @@
      - 在`audio/primary_audio_policy_configuration.xml`（由`audio_policy_configuration.xml`引入）中，可热插拔设备端口（`Wired Headphones`、`Wired Headset`、`Wired Headset Mic`）不可写死`address="CARD_0_DEV_0"`，因为`WiredAccessoryManager`构造连接通知时固定传入`address=""`，写死非空地址会导致策略引擎匹配不到模板端口而丢弃事件。省略`address`后，AOSP默认ALSA地址解析自动回退至`(card=0, device=0)`。
      - AOSP `libaudiohal@aidl`的`ModulePrimary`继承自基类空实现`Module::populateConnectedDevicePort`（不会像USB/蓝牙子类那样探测硬件填充采样率与通道掩码），而`setDeviceConnectionState`要求连接后的端口必须带有非空`profiles`。`patches/android/hardware-interfaces/0001`在`ModulePrimary`中重写`populateConnectedDevicePort`，当目标端口`profiles`为空时直接复用模板端口声明的`profile`列表。
   3. **播放中插拔（`patches/android/hardware-interfaces/0014`）**：框架在播放中改换输出设备时不让流先进入待机，只向HAL调用`setConnectedDevices`。AOSP的`StreamPrimary`只记下新设备，到下一次`start()`才关闭原来的ALSA设备、打开新设备，因此播放中插拔后声音留在原来的PCM上：插入耳机后扬声器继续出声、耳机无声；拔出后耳机口仍有输出、扬声器无声，直到流进入待机。0014在每次写入播放数据前比较目标设备与已打开的设备，不同时关闭原设备与播放钩子，打开新设备及其钩子。原设备中尚未播放的数据（至多一个ALSA缓冲区）被丢弃，播放位置从客户端已交付的帧数接着计算。录音方向未改动：录音中插入带麦耳机，要到下一次`start()`才改用耳机麦。
+
+### 3. USB-C外接显示器音频（DisplayPort，`patches/android/hardware-interfaces/0016`）
+
+- **设备类型与连接检测**：Android没有单独的DisplayPort音频设备类型，外接显示器的音频统一按HDMI处理（`AUDIO_DEVICE_OUT_HDMI`）。显示器点亮且EDID声明支持音频时，msm DP通知`hdmi-codec`，由后者在声卡的`DP0 Jack`/`DP1 Jack`上报`SND_JACK_AVOUT`，即线路输出与视频输出两位同时置位；不支持音频的显示器不上报。jack经输入设备同时上报`SW_LINEOUT_INSERT`与`SW_VIDEOOUT_INSERT`。`WiredAccessoryManager`（`config_useDevInputEventForAudioJack=true`）把这两位同时变化的事件当作HDMI音频，与耳机、麦克风的插入状态分开判断，以空地址连接`DEVICE_OUT_HDMI`；接着显示器时插拔3.5mm耳机，输出照常在耳机与显示器之间切换。这项处理由AOSP为Android桌面设备加入，自`android-16.0.0_r3`起包含在内；更早的版本会把它当作线路输出，并与耳机的插入状态合并判断。
+- **内核**：DP音频链路见linux-patches的`patches/dts/0039`。声卡需等msm显示驱动注册两个DP编解码器后才能注册。
+- **拓扑与混音器**：拓扑须含DisplayPort图：audioreach-topology中的X13s拓扑自`48c53a0`起为DP0、DP1各设一个前端，`MultiMedia5`接`DISPLAY_PORT_RX_0`（`hw:0,4`），`MultiMedia6`接`DISPLAY_PORT_RX_1`（`hw:0,5`），后端固定为48 kHz立体声16位。`audio-route.sh`开机接通`DISPLAY_PORT_RX_0 Audio Mixer MultiMedia5`与`DISPLAY_PORT_RX_1 Audio Mixer MultiMedia6`。未接显示器的一路无法开始播放：DSP拒绝启动该路DP端口（内核日志`Failed to start APM port`）。
+- **策略与HAL**：`primary_audio_policy_configuration.xml`声明不带地址的`DisplayPort Out`端口（`AUDIO_DEVICE_OUT_HDMI`，48 kHz立体声16位），原因同有线耳机。框架以空地址连接，HAL无法从地址判断该用哪一路。`0016`扩展了`0007`的属性回退：先查`ro.vendor.audio.primary.alsa.<设备类型>.<连接类型>`（HDMI为`out_device.hdmi`），再查`ro.vendor.audio.primary.alsa.<设备类型>`。属性值为逗号分隔的候选列表，每项为`CARD_<n>_DEV_<m>`，可后接`@<jack名>`；HAL依次检查各候选，选用第一个jack处于连接状态（读取声卡n上名为`<jack名> Jack`的ALSA控件）或不带`@`的候选；都不满足时（包括无法读取jack控件）取第一项。本机设为`CARD_0_DEV_4@DP0,CARD_0_DEV_5@DP1`。属性值不能含空格（`PRODUCT_VENDOR_PROPERTIES`按空格拆分），因此只写jack名，由HAL补上ALSA规定的` Jack`后缀。
+- **已知限制**：
+  - 连接状态随显示器的点亮与关闭变化（尚未实测）：msm DP在每次点亮显示器后上报插入，拔出时总是上报拔出，关闭显示时则只在该路DP点亮后播放过声音的情况下上报拔出。因此平板熄屏时：
+    - 若显示器点亮后播放过声音，HDMI设备断开，播放暂停或改由扬声器输出（已插耳机时由耳机输出）。重新点亮后HDMI再次连接，按最近连接的设备优先，媒体输出会从已插着的耳机转到显示器。
+    - 若从未播放过，HDMI保持连接，熄屏期间送往显示器的声音被丢弃。重新点亮时jack状态不变，HDMI不会再次连接，输出设备保持不变。显示关闭期间开始的播放得不到DP音频设置：msm DP在链路关闭时跳过这一步，点亮后也不会为已打开的流补做，因此该播放在显示器上可能一直无声，直到流进入待机。
+  - 拓扑与内核须配套：内核带DP音频链路而拓扑不含`MultiMedia5`/`MultiMedia6`时，HAL在接入带音频的显示器后打开不存在的`hw:0,4`/`hw:0,5`，primary output的流进入错误状态，扬声器与耳机的播放也随之停止，直到audioserver重启。
+  - `WiredAccessoryManager`只记录一个HDMI状态。两个USB-C口同时接带音频的显示器时只有一台输出声音：HAL选择设备时若两路jack均处于插入状态，选用`DP0`；先接`DP1`、再接`DP0`时，声音留在`DP1`，直到输出设备再次切换（例如插拔耳机）。拔下其中任一台后HDMI设备即断开，另一台需重新插拔才能恢复（尚未实测）。
+  - 只声明了48 kHz立体声PCM，未实现多声道与压缩码流直通。
+- **调试**：
+  - jack：`tinymix "DP0 Jack"`、`tinymix "DP1 Jack"`；输入设备为`SC8280XP-HUAWEI-GAOKUN3 DP0 Jack`与`SC8280XP-HUAWEI-GAOKUN3 DP1 Jack`，`getevent -lt`可看到`SW_LINEOUT_INSERT`与`SW_VIDEOOUT_INSERT`。
+  - 框架：`dumpsys audio`中HDMI设备（`0x400`）的连接记录。
+  - HAL：`logcat -s AHAL_StreamPrimary`中记录了选用的PCM与各jack的状态，以及播放中切换设备时的`followPlaybackDevice`。
 
 ## 三、内置麦克风录音修复（`patches/android/hardware-interfaces/0002`、`0003`、`0004`）
 
