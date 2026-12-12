@@ -247,21 +247,30 @@ else
 fi
 
 echo "═══ 3b1b. 断言：拓扑允许四路采集（麦克风阵列要它） ═══"
-# firmware/ 不同步，拓扑要在构建机的树里用 micarray/tplg-four-channel-capture.py 改过（micarray/README.md 第六节）。
+# firmware/ 不同步，拓扑要在构建机的树里用 micarray/tplg-four-channel-capture.py 改过（micarray/README.md 第五节）。
 # 没改时构建照样通过，ROM 里的阵列、通话的回声消除和降噪却每次录音都悄悄不接管。
-TPLG_FOUR_SHA=8f5f040b181eab482576b8c48c2bd5d55d8c9b4dfc364bc7f067fc07e3e10765
-TPLG_TWO_SHA=ee911c748deadc0191af50074b26ad177c8a2e78ff00e9578504b71d5d27b08a
+# 两份已知拓扑见 tplg-four-channel-capture.py：linux-firmware 466e500d 那份带 DisplayPort 图（MultiMedia5/6，
+# 即 hw:0,4/hw:0,5），audioreach-topology fe7d4c4 那份没有。没有 DisplayPort 图时，只要内核带 DP 音频链路
+# （linux-patches:patches/dts/0039），接入带音频的显示器后 HAL 会去打开不存在的 hw:0,4/hw:0,5，primary output
+# 的播放全部停止，拔掉显示器也不恢复，直到 audioserver 重启；内核不带 DP 音频链路时没有影响。
+TPLG_FOUR_SHA=c92a816229e2edcbe5e4b873a01bbd3ef88c6a147ff8e7b214c641bbc8917095
+TPLG_TWO_SHA=373447400aeb19df45591cd3ad52fa58bf898e6bb05892d46ecf15c9f18fd9a6
+TPLG_FOUR_NODP_SHA=8f5f040b181eab482576b8c48c2bd5d55d8c9b4dfc364bc7f067fc07e3e10765
+TPLG_TWO_NODP_SHA=ee911c748deadc0191af50074b26ad177c8a2e78ff00e9578504b71d5d27b08a
 TPLG=device/huawei/gaokun3/firmware/qcom/sc8280xp/HUAWEI/gaokun3/audioreach-tplg.bin
 got=$($SSH "vahiru@$HOST" "sha256sum ~/crdroid/$TPLG 2>/dev/null | cut -d' ' -f1" || true)
 if [ "$got" = "$TPLG_FOUR_SHA" ]; then
-    ok "拓扑允许四路采集（${TPLG_FOUR_SHA:0:16}）"
+    ok "拓扑允许四路采集，含 DisplayPort 图（${TPLG_FOUR_SHA:0:16}）"
+elif [ "$got" = "$TPLG_FOUR_NODP_SHA" ]; then
+    ok "拓扑允许四路采集（${TPLG_FOUR_NODP_SHA:0:16}）"
+    echo "· 这份拓扑不含 DisplayPort 图：内核带 DP 音频链路时，接入带音频的显示器会使扬声器与耳机的播放停止；换成 linux-firmware 466e500d 那份见 firmware/README.md"
 elif [ "${GK3_ALLOW_NO_MICARRAY:-0}" = 1 ]; then
     echo "· 拓扑不是四路那份（${got:-缺失}），GK3_ALLOW_NO_MICARRAY=1 ⇒ 这一版的内置麦按原来的两路录音"
-elif [ "$got" = "$TPLG_TWO_SHA" ]; then
-    die "构建机上的拓扑还是原来的两路版 —— 在构建机的 ~/crdroid 里跑一次 python3 device/huawei/gaokun3/micarray/tplg-four-channel-capture.py $TPLG（micarray/README.md 第六节）；确实不要阵列就设 GK3_ALLOW_NO_MICARRAY=1"
+elif [ "$got" = "$TPLG_TWO_SHA" ] || [ "$got" = "$TPLG_TWO_NODP_SHA" ]; then
+    die "构建机上的拓扑还是原来的两路版 —— 在构建机的 ~/crdroid 里跑一次 python3 device/huawei/gaokun3/micarray/tplg-four-channel-capture.py $TPLG（micarray/README.md 第五节）；确实不要阵列就设 GK3_ALLOW_NO_MICARRAY=1"
 else
     if [ -n "$got" ]; then why="是没见过的版本（${got}）"; else why="缺失"; fi
-    die "构建机上的拓扑$why —— 见 firmware/README.md 与 micarray/README.md 第六节；确实不要阵列就设 GK3_ALLOW_NO_MICARRAY=1"
+    die "构建机上的拓扑$why —— 见 firmware/README.md 与 micarray/README.md 第五节；确实不要阵列就设 GK3_ALLOW_NO_MICARRAY=1"
 fi
 
 echo "═══ 3b1a. 断言：降噪服务要的高通文件在构建机上、且是钉住的那几份 ═══"
