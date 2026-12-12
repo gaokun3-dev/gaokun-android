@@ -96,7 +96,7 @@
     repo sync之后运行vendor/gaokun3-patches/scripts/prepare-tree.sh（docs/BUILDING.zh-CN.md）。
   -->
   <project path="device/huawei/gaokun3" name="gaokun3-dev/android_device_huawei_gaokun3"
-           remote="github" revision="cc7e5d4bd1c19bb5a3e7836aa178a7e345c71b6a" />
+           remote="github" revision="633a4f77d1a4b21b45d17c1a7bcd10eb9d31b5f0" />
   <!--
     vendor/gaokun3-patches —— AOSP与crDroid项目的补丁队列（patches/<目录>/）、准备源码树的
     scripts/prepare-tree.sh与下载构建输入的fetch-*.py。每次repo sync之后在源码树根目录运行
@@ -104,7 +104,7 @@
     revision钉在提交上。
   -->
   <project path="vendor/gaokun3-patches" name="gaokun3-dev/crdroid-patches"
-           remote="github" revision="a405ab851dd4d3dc3c0a68279c78191ccd40fe91" />
+           remote="github" revision="eef0063e39f9972796f3c7018a22c46accb48bb3" />
   <!--
     vendor/huawei/gaokun3 —— 二进制文件（固件、传感器配置、Histen 引擎、麦克风阵列系数、降噪模型、人脸模型）。
     由 device/huawei/gaokun3/extract-files.py 按 proprietary-files.txt 生成，device.mk 继承其中的
@@ -119,7 +119,7 @@
     所指的提交上，须与gk3boot.lock的commit相同（vendor/gaokun3-patches/scripts/fetch-gk3boot.py核对）。
   -->
   <project path="bootable/gk3boot" name="gaokun3-dev/gk3boot"
-           remote="github" revision="da4dc2d0871b658c5f041745a6aca77d6fd40f43" />
+           remote="github" revision="6528811a71041f059f6322ec8bb06663ec6b9387" />
   <!--
     external/libcamera —— 换成gaokun3-dev/libcamera：上游libcamera加上qcom-ife管线与IPA、传感器参数与调校
     文件、Soong构建文件与生成好的generated/（AOSP自带的那份没有qcom-ife）。设备树的相机HAL依赖其中的
