@@ -66,8 +66,8 @@ Origin: local
 Upstream-Status: Pending
 ---
  .../server/ui/FreeformTaskStackListener.kt    |  24 +-
- .../freeform/server/ui/FreeformWindow.kt      | 211 +++++++++++++++---
- 2 files changed, 186 insertions(+), 49 deletions(-)
+ .../freeform/server/ui/FreeformWindow.kt      | 210 +++++++++++++++---
+ 2 files changed, 185 insertions(+), 49 deletions(-)
 
 diff --git a/freeform-server/src/main/java/com/libremobileos/freeform/server/ui/FreeformTaskStackListener.kt b/freeform-server/src/main/java/com/libremobileos/freeform/server/ui/FreeformTaskStackListener.kt
 index 232c1df..3dc1ba5 100644
@@ -116,23 +116,18 @@ index 232c1df..3dc1ba5 100644
      }
  
 diff --git a/freeform-server/src/main/java/com/libremobileos/freeform/server/ui/FreeformWindow.kt b/freeform-server/src/main/java/com/libremobileos/freeform/server/ui/FreeformWindow.kt
-index 0afc905..a0baedf 100644
+index 7f0f976..b13dc04 100644
 --- a/freeform-server/src/main/java/com/libremobileos/freeform/server/ui/FreeformWindow.kt
 +++ b/freeform-server/src/main/java/com/libremobileos/freeform/server/ui/FreeformWindow.kt
-@@ -7,10 +7,12 @@ import android.annotation.SuppressLint
- import android.app.ActivityManager
- import android.app.PendingIntent
- import android.content.BroadcastReceiver
-+import android.content.ComponentName
- import android.content.Context
+@@ -12,6 +12,7 @@ import android.content.Context
  import android.content.Intent
  import android.content.IntentFilter
  import android.content.pm.ActivityInfo
 +import android.content.pm.PackageManager
  import android.content.res.Configuration
- import android.graphics.drawable.Drawable
- import android.hardware.display.DisplayManager
-@@ -150,6 +152,7 @@ class FreeformWindow(
+ import android.graphics.Bitmap
+ import android.graphics.Insets
+@@ -157,6 +158,7 @@ class FreeformWindow(
                  dlog(TAG, "config changed: ${Configuration.configurationDiffToString(diff)}")
                  recreateChrome()
              }
@@ -140,7 +135,7 @@ index 0afc905..a0baedf 100644
          }
      }
      // Set once the task went back to the default display, which then must not remove it.
-@@ -180,6 +183,22 @@ class FreeformWindow(
+@@ -187,6 +189,22 @@ class FreeformWindow(
      private var appIcon: Drawable? = null
      private var isInitialized = false
  
@@ -163,7 +158,7 @@ index 0afc905..a0baedf 100644
      private val displayManager = context.getSystemService(DisplayManager::class.java)
      private val displayListener = object : DisplayManager.DisplayListener {
          private val info = DisplayInfo()
-@@ -198,12 +217,14 @@ class FreeformWindow(
+@@ -205,12 +223,14 @@ class FreeformWindow(
              defaultDisplayHeight = info.appHeight
              defaultDisplayRotation = info.rotation
              dismissAppMenu(false)
@@ -184,7 +179,7 @@ index 0afc905..a0baedf 100644
          }
      }
  
-@@ -240,6 +261,16 @@ class FreeformWindow(
+@@ -247,6 +267,16 @@ class FreeformWindow(
          private const val CHROME_CONFIG_CHANGES = ActivityInfo.CONFIG_UI_MODE or
                  ActivityInfo.CONFIG_DENSITY or ActivityInfo.CONFIG_FONT_SCALE or
                  ActivityInfo.CONFIG_ASSETS_PATHS
@@ -201,7 +196,7 @@ index 0afc905..a0baedf 100644
      }
  
      init {
-@@ -590,15 +621,137 @@ class FreeformWindow(
+@@ -597,15 +627,137 @@ class FreeformWindow(
       * Called in system handler
       */
      fun maxContentSize(): Pair<Int, Int> {
@@ -344,7 +339,7 @@ index 0afc905..a0baedf 100644
      }
  
      /** Smallest width and height, in pixels, that resizing leaves the content. */
-@@ -607,10 +760,11 @@ class FreeformWindow(
+@@ -614,10 +766,11 @@ class FreeformWindow(
      /**
       * Gives the content the size [newWidth] x [newHeight], limited to [maxContentSize], and
       * resizes the view, the freeform display and its buffers together, so that they keep one
@@ -358,7 +353,7 @@ index 0afc905..a0baedf 100644
          val (maxWidth, maxHeight) = maxContentSize()
          freeformConfig.width = newWidth.coerceIn(1, maxWidth)
          freeformConfig.height = newHeight.coerceIn(1, maxHeight)
-@@ -623,7 +777,7 @@ class FreeformWindow(
+@@ -630,7 +783,7 @@ class FreeformWindow(
              }
          }
          measureScale()
@@ -367,7 +362,7 @@ index 0afc905..a0baedf 100644
      }
  
      /**
-@@ -643,6 +797,14 @@ class FreeformWindow(
+@@ -650,6 +803,14 @@ class FreeformWindow(
              return false
          }
          if (!inflateChrome()) return false
@@ -382,7 +377,7 @@ index 0afc905..a0baedf 100644
          windowParams.apply {
              type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
              width = WindowManager.LayoutParams.WRAP_CONTENT
-@@ -906,11 +1068,14 @@ class FreeformWindow(
+@@ -913,11 +1074,14 @@ class FreeformWindow(
              showMinimizedViews(false)
              freeformConfig.isHangUp = false
              view.setOnTouchListener(this)
@@ -397,7 +392,7 @@ index 0afc905..a0baedf 100644
              showMinimizedViews(true)
              windowParams.flags = windowParams.flags and
                      WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM.inv()
-@@ -1016,20 +1181,6 @@ class FreeformWindow(
+@@ -1023,20 +1187,6 @@ class FreeformWindow(
          }
      }
  
@@ -418,7 +413,7 @@ index 0afc905..a0baedf 100644
      /**
       * Called in system handler
       */
-@@ -1099,6 +1250,10 @@ class FreeformWindow(
+@@ -1154,6 +1304,10 @@ class FreeformWindow(
                  visibility = View.VISIBLE
              }
          }
