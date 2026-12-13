@@ -64,6 +64,13 @@ UEFI 2.16 (关闭Secure Boot)
 - **与平行视界**：全屏打开的应用照常分栏；桌面窗口中按窗口本身的宽度决定是否分栏，见[parallel-view.md](parallel-view.md)。
 - **验证**：`adb shell settings get secure desktop_first_on_default_display`读取当前选择，`adb shell dumpsys activity service SystemUIService WMShell`中`DesktopDisplayModeController`一节列出`desktopFirstFollowsUserSetting`、`isDesktopFirstChosenByUser`与各屏幕的`isDesktopFirst`。
 
+### 4. 多台显示器
+
+- **识别数据与多屏模式**：SurfaceFlinger按第一块接入的显示器（内屏）有没有识别数据（EDID）决定多屏模式：没有时只接受内屏和一台外接显示器，之后接入的显示器被忽略（日志`Ignoring connection of tertiary display`）；有时按EDID区分每台显示器，但会忽略之后接入的、没有识别数据的显示器。DSI面板没有EDID，所以HWC为没有EDID的连接器生成一份最小的EDID：厂商为`LNX`，名称为连接器名（如`DSI-1`），不含时序，因而不影响DPI（`patches/android/drm-hwcomposer/0006`）。
+- **显示器ID**：内屏的唯一ID为`local:4625715988344550912`，由上述EDID与端口0推导，每次开机相同；外接显示器的ID由各自的EDID与所接的USB-C口推导，每台外接显示器分别保存显示设置。显示配置按端口查找（`etc/displayconfig/display_port_0.xml`），不受ID变化影响。从不含此补丁的版本升级后，按旧ID（`local:0`、`local:1`）保存的单屏设置（`/data/system/display_settings.xml`与`display-manager-state.xml`中的条目）不再沿用。指纹HAL按内屏的ID为SystemUI声明侧边指纹提示的位置（`fingerprint/Service.cpp`）。
+- **同时接两台外接显示器**：SC8280XP的DPU只有4个DSPP，内屏与一台外接显示器即全部占用。第三个画面需要内核改用不带DSPP的混合器并跳过其色彩管理（linux-patches的`patches/drm/0033–0034`），这两个补丁只在7.4内核中。
+- **验证**：`adb shell dumpsys SurfaceFlinger --display-id`列出每块屏的ID、端口与EDID中的厂商和名称，内屏应为`port=0 pnpId=LNX displayName="DSI-1"`。
+
 ## 四、无线网络（Wi-Fi 6E）与蓝牙（Bluetooth 5.2）
 
 ### 1. Wi-Fi（WCN6855 / `ath11k_pci`）

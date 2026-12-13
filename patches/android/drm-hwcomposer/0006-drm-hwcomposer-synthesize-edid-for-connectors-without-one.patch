@@ -1,0 +1,158 @@
+From: Akisaira <akisaira@outlook.com>
+Subject: [PATCH] drm_hwcomposer: synthesize an EDID for connectors without one
+
+SurfaceFlinger decides its multi-display mode from the first display
+that connects. If that display has no identification data, it stays in
+the legacy mode, which takes only a primary and one external display and
+ignores any further display ("Ignoring connection of tertiary display").
+If the first display has identification data, SurfaceFlinger instead
+ignores every later display without it.
+
+drm_hwcomposer passes the connector's EDID blob as identification data
+and reports Unsupported when there is none. A DSI panel has no EDID, so a
+tablet whose built-in panel is on DSI can never drive two external
+monitors at the same time, even when the kernel can.
+
+For connectors without an EDID, report a minimal EDID 1.4 base block
+instead: manufacturer "LNX" (Linux), the connector name (for example
+"DSI-1") as the display product name, and the connector's physical size. SurfaceFlinger derives
+the display ID from the manufacturer, the name and the port, so the ID
+stays the same across boots. The block has no timing descriptors, so
+SurfaceFlinger keeps the DPI that the composer reports. Connectors that
+do have an EDID, virtual displays and headless mode are unchanged.
+
+The built-in display's ID changes from the legacy port-based ID to the
+EDID-based one, so per-display settings stored under the old unique ID
+(for example in /data/system/display_settings.xml) start over once.
+Display configuration files looked up by port keep working, because the
+port does not change.
+
+Assisted-by: Claude:claude-opus-5-5
+Origin: local
+Upstream-Status: Pending
+---
+ hwc/HwcDisplay.cpp      | 72 +++++++++++++++++++++++++++++++++++++++++
+ hwc/HwcDisplay.h        |  5 +++
+ hwc3/ComposerClient.cpp |  3 ++
+ 3 files changed, 80 insertions(+)
+
+diff --git a/hwc/HwcDisplay.cpp b/hwc/HwcDisplay.cpp
+index 7c40df8..1fbd47d 100644
+--- a/hwc/HwcDisplay.cpp
++++ b/hwc/HwcDisplay.cpp
+@@ -18,6 +18,8 @@
+ 
+ #include "HwcDisplay.h"
+ 
++#include <algorithm>
++#include <array>
+ #include <cinttypes>
+ #include <cstdint>
+ #include <sstream>
+@@ -514,6 +516,76 @@ auto HwcDisplay::GetRawEdid() -> std::vector<uint8_t> {
+   return {edid_data, edid_data + blob->length};
+ }
+ 
++/* SurfaceFlinger tells displays apart by their identification data. When the
++ * first display has none, it stays in its legacy mode, which takes only two
++ * displays; once the first display has some, it ignores every later display
++ * without any. A DSI panel has no EDID, and neither has a monitor whose EDID
++ * could not be read, so give such connectors a minimal EDID that names the
++ * connector: manufacturer "LNX" (Linux) and the connector name as the display
++ * product name, from which SurfaceFlinger derives a display ID that stays the
++ * same across boots. It has no timing descriptors, so SurfaceFlinger keeps the
++ * DPI reported here.
++ */
++auto HwcDisplay::GetSyntheticEdid() const -> std::vector<uint8_t> {
++  if (is_virtual_ || IsInHeadlessMode()) {
++    return {};
++  }
++
++  auto *connector = GetPipe().connector->Get();
++  constexpr size_t kBlockSize = 128;
++  constexpr size_t kDescriptorSize = 18;
++  constexpr size_t kNameLength = 13;
++  std::vector<uint8_t> edid(kBlockSize, 0);
++
++  constexpr std::array<uint8_t, 8> kHeader = {0x00, 0xff, 0xff, 0xff,
++                                              0xff, 0xff, 0xff, 0x00};
++  std::copy(kHeader.begin(), kHeader.end(), edid.begin());
++  /* PnP ID, big endian, five bits per letter */
++  constexpr uint16_t kManufacturer = (('L' - '@') << 10) |
++                                     (('N' - '@') << 5) | ('X' - '@');
++  edid[8] = kManufacturer >> 8;
++  edid[9] = kManufacturer & 0xff;
++  /* Product code and serial number stay 0: not given. Model year 2026, as
++   * SurfaceFlinger warns about years before 2006.
++   */
++  edid[16] = 0xff;
++  edid[17] = 2026 - 1990;
++  edid[18] = 1; /* EDID 1.4 */
++  edid[19] = 4;
++  edid[20] = 0x80; /* Digital input */
++  auto to_cm = [](uint32_t mm) {
++    return static_cast<uint8_t>(std::min<uint32_t>((mm + 5) / 10, 255));
++  };
++  edid[21] = to_cm(connector->GetMmWidth());
++  edid[22] = to_cm(connector->GetMmHeight());
++  edid[23] = 120; /* Gamma 2.2 */
++  for (size_t i = 38; i < 54; i++) {
++    edid[i] = 0x01; /* No standard timings */
++  }
++
++  /* First descriptor: display product name, ended by a line feed and padded
++   * with spaces. The other three are dummy descriptors.
++   */
++  constexpr size_t kNameDescriptor = 54;
++  edid[kNameDescriptor + 3] = 0xfc;
++  std::string name = connector->GetName().substr(0, kNameLength);
++  if (name.size() < kNameLength) {
++    name += '\n';
++  }
++  name.resize(kNameLength, ' ');
++  std::copy(name.begin(), name.end(), edid.begin() + kNameDescriptor + 5);
++  for (size_t i = 1; i < 4; i++) {
++    edid[kNameDescriptor + (i * kDescriptorSize) + 3] = 0x10;
++  }
++
++  uint8_t sum = 0;
++  for (size_t i = 0; i < kBlockSize - 1; i++) {
++    sum += edid[i];
++  }
++  edid[kBlockSize - 1] = static_cast<uint8_t>(-sum);
++  return edid;
++}
++
+ auto HwcDisplay::GetPort() const -> uint8_t {
+   if (IsInHeadlessMode()) {
+     return 0;
+diff --git a/hwc/HwcDisplay.h b/hwc/HwcDisplay.h
+index 203b621..61a706e 100644
+--- a/hwc/HwcDisplay.h
++++ b/hwc/HwcDisplay.h
+@@ -161,6 +161,11 @@ class HwcDisplay : public ICompositorDisplay {
+   // Get the edid bytes for this display. Return an empty vector on error.
+   auto GetRawEdid() -> std::vector<uint8_t>;
+ 
++  // Get a minimal EDID that identifies the connector, for a display whose
++  // connector has no EDID. Return an empty vector for virtual displays and in
++  // headless mode.
++  auto GetSyntheticEdid() const -> std::vector<uint8_t>;
++
+   // Get the port id that this display is plugged into.
+   auto GetPort() const -> uint8_t;
+ 
+diff --git a/hwc3/ComposerClient.cpp b/hwc3/ComposerClient.cpp
+index 8c4d8ec..4782d0b 100644
+--- a/hwc3/ComposerClient.cpp
++++ b/hwc3/ComposerClient.cpp
+@@ -1058,6 +1058,9 @@ ndk::ScopedAStatus ComposerClient::getDisplayIdentificationData(
+ 
+   id->port = static_cast<int8_t>(display->GetPort());
+   id->data = display->GetRawEdid();
++  if (id->data.empty()) {
++    id->data = display->GetSyntheticEdid();
++  }
+   if (id->data.empty()) {
+     return ToBinderStatus(hwc3::Error::kUnsupported);
+   }
