@@ -96,7 +96,7 @@
     repo sync之后运行vendor/gaokun3-patches/scripts/prepare-tree.sh（docs/BUILDING.zh-CN.md）。
   -->
   <project path="device/huawei/gaokun3" name="gaokun3-dev/android_device_huawei_gaokun3"
-           remote="github" revision="ffd7b3367ecaaf4254fc61c72ba59eab39c2fd2f" />
+           remote="github" revision="03f287b257989435612013b9f12f1d471d917023" />
   <!--
     vendor/gaokun3-patches —— AOSP与crDroid项目的补丁队列（patches/<目录>/）、准备源码树的
     scripts/prepare-tree.sh与下载构建输入的fetch-*.py。每次repo sync之后在源码树根目录运行
