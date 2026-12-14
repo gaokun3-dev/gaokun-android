@@ -1,0 +1,686 @@
+From: Akisaira <akisaira@outlook.com>
+Subject: [PATCH] drm_hwcomposer: defer the first modeset of the internal
+ display to its first frame
+
+At boot, HwcDisplay::Init() commits a blocking modeset to the preferred
+config, with a zero-filled dumb buffer on the primary plane, as soon as
+SurfaceFlinger registers its callback. SurfaceFlinger presents nothing
+until the boot animation's first buffer, so the internal panel goes
+from the picture the firmware left on it to black for most of a second
+before the animation starts. A kernel that keeps the firmware's
+pipeline running and takes it over at the first modeset can only avoid
+that if the first modeset already carries the first frame.
+
+Add vendor.hwc.drm.defer_first_modeset (default false). When it is
+set, the first internal display bound in the process commits nothing
+until its first frame with layers:
+
+- SetConfig() only records the active config and the vsync period, and
+  SetPowerMode(ON) succeeds without a commit. SetPowerMode(OFF) commits
+  the modeset first, so that the teardown turns off what the firmware
+  left on, and fails if that modeset fails.
+- VSyncWorker generates vsync from a timer instead of waiting for
+  vblanks of a CRTC that is not enabled yet, whose vblank is off, so
+  that drmWaitVBlank() would fail at every vsync. A timer vsync that
+  was generated before the hardware took over, or before a new period,
+  is dropped rather than reported with the old phase.
+- The test and real commits of the first frame carry the mode and
+  ACTIVE with ALLOW_MODESET, together with a staged config if there is
+  one. The real commit is blocking and returns the present fence as
+  usual; hardware vsync resumes after it. If it fails, the modeset is
+  committed on its own, so the display does not stay dark.
+- Config groups can't be found with test commits while the CRTC is
+  inactive, and SurfaceFlinger reads them only on hotplug. Instead,
+  group the configs that differ from the preferred one only in the
+  vertical front porch, which panels that change their refresh rate
+  that way (60 and 120 Hz on the gaokun3 panel) need for seamless
+  switches. After the first frame, the usual test commits run once and
+  every config whose group they disagree with is logged; a seamless
+  change that the kernel refuses still falls back to a full modeset.
+
+- Any other display bound while the internal display's modeset is
+  deferred, such as a monitor connected at boot, waits for that modeset:
+  its own would otherwise come first, and a kernel that has not taken
+  the firmware's pipeline over by then stops that pipeline to set up the
+  other output, leaving the internal panel dark until its own first
+  modeset. A waiting display commits nothing and shows nothing. The call
+  that ends the internal display's deferral (its first frame, or turning
+  it off) also commits the waiting modesets, as the binds would have
+  done; after the first frame, which is on screen already, its present
+  therefore returns only after them. If the internal display has shown
+  nothing 3 s after a display started waiting, that display's next
+  present commits its modeset, which is going to end what the others
+  wait for: from then on no display waits, including displays bound
+  later. Turning a waiting display off ends its wait without a modeset;
+  turning it on again while the internal display's modeset is still
+  pending makes it wait again.
+
+Virtual displays, headless mode, a later bind of the internal display,
+and displays bound after the internal display's first modeset behave
+as before, and nothing changes while the property is unset. A
+restarted composer process defers again, which only delays the
+modeset after ResourceManager::Init() has turned the CRTC off.
+
+The property needs a kernel that changes the vertical front porch
+without a modeset: the grouping above does not ask the kernel, and
+on a kernel that refuses, SurfaceFlinger takes every switch between
+the grouped configs for a seamless one, which then becomes a full
+modeset. On a kernel that turns the display off at probe, the deferral
+only makes the time without video longer. On one that keeps the
+firmware's picture until the first modeset but resets the panel there,
+the black gap shrinks to the panel's power-up during that modeset.
+
+Origin: local
+Upstream-Status: Pending
+---
+ drm/VSyncWorker.cpp  |  20 ++-
+ drm/VSyncWorker.h    |   8 +
+ hwc/HwcDisplay.cpp   | 339 ++++++++++++++++++++++++++++++++++++++++++-
+ hwc/HwcDisplay.h     |  31 ++++
+ utils/properties.cpp |  12 ++
+ utils/properties.h   |   1 +
+ 6 files changed, 409 insertions(+), 2 deletions(-)
+
+diff --git a/drm/VSyncWorker.cpp b/drm/VSyncWorker.cpp
+index 272febb..f9265fe 100644
+--- a/drm/VSyncWorker.cpp
++++ b/drm/VSyncWorker.cpp
+@@ -99,6 +99,7 @@ void VSyncWorker::SetVsyncPeriodNs(uint32_t vsync_period_ns) {
+   vsync_period_ns_ = vsync_period_ns;
+   last_timestamp_ = std::nullopt;
+   last_present_fence_.reset();
++  timing_gen_++;
+ }
+ 
+ void VSyncWorker::SetVsyncTimestampTracking(bool enabled) {
+@@ -139,6 +140,12 @@ void VSyncWorker::AddLastPresentFence(SharedFd &fence) {
+   last_present_fence_ = fence;
+ }
+ 
++void VSyncWorker::SetHwVsync(bool enabled) {
++  const std::lock_guard<std::mutex> lock(mutex_);
++  hw_vsync_ = enabled;
++  timing_gen_++;
++}
++
+ int64_t VSyncWorker::GetNextVsyncTimestamp(int64_t time) {
+   const std::lock_guard<std::mutex> lock(mutex_);
+   return GetPhasedVSync(vsync_period_ns_, time);
+@@ -219,6 +226,8 @@ void VSyncWorker::ThreadFn() {
+   int ret = 0;
+ 
+   for (;;) {
++    bool hw_vsync = true;
++    uint32_t timing_gen = 0;
+     {
+       std::unique_lock<std::mutex> lock(mutex_);
+       base::ScopedLockAssertion thread_assertion(mutex_);
+@@ -230,13 +239,18 @@ void VSyncWorker::ThreadFn() {
+ 
+       if (!enabled_)
+         continue;
++
++      hw_vsync = hw_vsync_;
++      timing_gen = timing_gen_;
+     }
+ 
+     ret = -EAGAIN;
+     int64_t timestamp = 0;
+     drmVBlank vblank{};
+ 
+-    if (drm_fd_) {
++    // The vblank of a CRTC that this process hasn't enabled yet is off, so
++    // drmWaitVBlank() would fail every time: use the timer at once.
++    if (drm_fd_ && hw_vsync) {
+       vblank.request.type = (drmVBlankSeqType)(DRM_VBLANK_RELATIVE |
+                                                (high_crtc_ &
+                                                 DRM_VBLANK_HIGH_CRTC_MASK));
+@@ -264,6 +278,10 @@ void VSyncWorker::ThreadFn() {
+       const std::lock_guard<std::mutex> lock(mutex_);
+       if (!enabled_)
+         continue;
++      // A timer vsync from before the hardware took over, or before a new
++      // period, has the wrong phase.
++      if (!hw_vsync && timing_gen != timing_gen_)
++        continue;
+       if (enable_vsync_timestamps_) {
+         last_timestamp_is_fresh_ = true;
+       }
+diff --git a/drm/VSyncWorker.h b/drm/VSyncWorker.h
+index 9ab3480..3b1648e 100644
+--- a/drm/VSyncWorker.h
++++ b/drm/VSyncWorker.h
+@@ -55,6 +55,11 @@ class VSyncWorker {
+ 
+   void AddLastPresentFence(SharedFd &fence);
+ 
++  // Wait for hardware vblank events (default), or generate vsync from a timer
++  // while the CRTC isn't driven by this process yet. A timer vsync that was
++  // generated before a change of this or of the period is dropped.
++  void SetHwVsync(bool enabled);
++
+   // Get the next predicted vsync timestamp after |time|, based on the last
+   // recorded vsync timestamp and the current vsync period.
+   int64_t GetNextVsyncTimestamp(int64_t time);
+@@ -78,6 +83,9 @@ class VSyncWorker {
+   uint32_t high_crtc_ = 0;
+ 
+   bool enabled_ GUARDED_BY(mutex_) = false;
++  bool hw_vsync_ GUARDED_BY(mutex_) = true;
++  // Bumped by SetHwVsync() and SetVsyncPeriodNs()
++  uint32_t timing_gen_ GUARDED_BY(mutex_) = 0;
+   bool thread_exit_ GUARDED_BY(mutex_) = false;
+   std::optional<int64_t> last_timestamp_ GUARDED_BY(mutex_);
+ 
+diff --git a/hwc/HwcDisplay.cpp b/hwc/HwcDisplay.cpp
+index 1fbd47d..986ac84 100644
+--- a/hwc/HwcDisplay.cpp
++++ b/hwc/HwcDisplay.cpp
+@@ -20,8 +20,10 @@
+ 
+ #include <algorithm>
+ #include <array>
++#include <atomic>
+ #include <cinttypes>
+ #include <cstdint>
++#include <ctime>
+ #include <sstream>
+ 
+ #include <drm_fourcc.h>
+@@ -69,6 +71,17 @@ namespace {
+ constexpr auto kFlatteningTimeout = 1s;
+ constexpr auto kHdcpRetryTimeout = 1s;
+ 
++// How long another display's first modeset waits for the internal
++// display's deferred one (see HwcDisplay::ShouldDeferFirstModeset()).
++constexpr int64_t kAwaitInternalModesetNs = 3'000'000'000;
++
++// Set while the internal display's first modeset is deferred and no display
++// has stopped waiting for it after the time limit, and the displays waiting
++// for it. Both are only used under the main lock, like the displays
++// themselves.
++bool internal_first_modeset_pending = false;
++std::vector<HwcDisplay *> displays_awaiting_internal_modeset;
++
+ bool float_equals(float a, float b) {
+   const float epsilon = 0.001F;
+   return std::abs(a - b) < epsilon;
+@@ -247,6 +260,15 @@ HwcDisplay::ConfigError HwcDisplay::SetConfig(ConfigId config) {
+   if (hwc_->GetResMan().UseColorPipeline())
+     SetOutputType(new_config->output_type);
+ 
++  // Nothing is committed while the first modeset is deferred: the first frame
++  // commits the config.
++  if (first_modeset_deferred_) {
++    configs_.active_config_id = config;
++    staged_mode_config_id_.reset();
++    vsync_worker_->SetVsyncPeriodNs(new_config->mode.GetVSyncPeriodNs());
++    return ConfigError::kNone;
++  }
++
+   // Create atomic commit args for a blocking modeset. There's no need to do a
+   // separate test commit, since the commit does a test anyways.
+   std::optional<LayerData> modeset_layer_data = GetModesetLayerData(new_config);
+@@ -387,6 +409,31 @@ auto HwcDisplay::PresentStagedComposition(
+     return true;
+   }
+ 
++  // Nothing is shown before the internal display's deferred first modeset,
++  // whose end turns this display on. Should it not come in time, this display
++  // stops waiting and commits its own modeset, which is going to end what the
++  // others wait for, so they stop waiting too, and displays bound later don't
++  // wait (internal_first_modeset_pending is cleared even if that modeset then
++  // fails: the others would only have waited until their own time limit).
++  if (AwaitsInternalModeset()) {
++    if (internal_first_modeset_pending &&
++        ResourceManager::GetTimeMonotonicNs() <
++            await_internal_modeset_until_ns_) {
++      validated_composition_.reset();
++      return true;
++    }
++    if (internal_first_modeset_pending) {
++      ALOGW("The internal display's first modeset did not come in time: "
++            "display %d stops waiting for it",
++            int(handle_));
++      internal_first_modeset_pending = false;
++    }
++    StopAwaitingInternalModeset();
++    if (layers_.empty()) {
++      CommitDeferredModeset();
++    }
++  }
++
+   if (layers_.empty()) {
+     ALOGV("No layers to present.");
+     return true;
+@@ -697,6 +744,36 @@ HwcDisplay::Error HwcDisplay::SetPowerMode(PowerMode mode) {
+   }
+   bool enabled = mode != PowerMode::kOff;
+ 
++  // While the first modeset is deferred the display counts as on, and the
++  // first frame commits it (or, for a display waiting for the internal
++  // display's first modeset, the end of that wait). To turn it off, take the
++  // pipeline over first, so that the teardown below turns off what the
++  // firmware left on. If that fails, there is nothing for the teardown to turn
++  // off. A display waiting for the internal display has nothing on to take
++  // over: it stops waiting and turns off as it is.
++  if (first_modeset_deferred_) {
++    if (enabled) {
++      return HwcDisplay::Error::kNone;
++    }
++    if (AwaitsInternalModeset()) {
++      StopAwaitingInternalModeset();
++      EndFirstModesetDeferral(/*committed=*/false);
++    } else if (!CommitDeferredModeset()) {
++      return HwcDisplay::Error::kBadParameter;
++    }
++  }
++
++  // Turned on again while the internal display's first modeset is pending
++  // (internal_first_modeset_pending), a display waits for it again instead of
++  // setting up its output first.
++  if (enabled && !is_virtual_ && internal_first_modeset_pending &&
++      !holds_waiting_modesets_ && !GetPipe().atomic_commit_sink->IsActive()) {
++    StartAwaitingInternalModeset();
++    first_modeset_deferred_ = true;
++    vsync_worker_->SetHwVsync(false);
++    return HwcDisplay::Error::kNone;
++  }
++
+   // If the request is to enable the display, the CRTC is not active, and an
+   // active config is set, try to reconfigure the pipeline with SetConfig.
+   if (enabled) {
+@@ -777,6 +854,10 @@ void HwcDisplay::Deinit() {
+     vsync_worker_->StopThread();
+     vsync_worker_ = {};
+   }
++  first_modeset_deferred_ = false;
++  StopAwaitingInternalModeset();
++  // Displays still waiting come on with their next frame instead.
++  ReleaseWaitingModesets(/*commit=*/false);
+ }
+ 
+ bool HwcDisplay::Init() {
+@@ -851,13 +932,31 @@ bool HwcDisplay::Init() {
+     return false;
+   }
+ 
++  first_modeset_deferred_ = ShouldDeferFirstModeset();
++  if (first_modeset_deferred_) {
++    if (AwaitsInternalModeset()) {
++      ALOGI("Deferring the first modeset of display %d (%s) until that of "
++            "the internal display",
++            int(handle_), GetPipe().connector->Get()->GetName().c_str());
++    } else {
++      ALOGI("Deferring the first modeset of display %d (%s) to its first "
++            "frame",
++            int(handle_), GetPipe().connector->Get()->GetName().c_str());
++    }
++    vsync_worker_->SetHwVsync(false);
++  }
++
+   if (SetConfig(configs_.preferred_config_id) !=
+       HwcDisplay::ConfigError::kNone) {
+     return false;
+   }
+ 
+   if (!IsInHeadlessMode() && GetPipe().connector->Get()->IsInternal()) {
+-    SetConfigGroupsForActiveConfig();
++    if (first_modeset_deferred_) {
++      AssignVfpOnlyGroups();
++    } else {
++      SetConfigGroupsForActiveConfig();
++    }
+   }
+   return true;
+ }
+@@ -1178,6 +1277,19 @@ std::optional<AtomicCommitArgs> HwcDisplay::CreateFrameUpdateCommit(
+     a_args.seamless = true;
+   }
+ 
++  // While the first modeset is deferred, this frame turns the display on: a
++  // full modeset, which CommitFrame() makes blocking. A staged config goes
++  // along right away, as nothing has been shown yet.
++  if (first_modeset_deferred_) {
++    const auto *config = GetLastRequestedConfig();
++    if (config == nullptr) {
++      return std::nullopt;
++    }
++    a_args.display_mode = config->mode;
++    a_args.power_mode = PowerMode::kOn;
++    a_args.seamless = false;
++  }
++
+   auto hdcp_state = hdcpcon_ ? hdcpcon_->GetHdcpState()
+                              : HdcpController::HdcpState::kUndesired;
+   if (hdcp_state == HdcpController::HdcpState::kDesired) {
+@@ -1337,13 +1449,37 @@ bool HwcDisplay::CommitStagedComposition(SharedFd &out_present_fence) {
+     return false;
+   }
+ 
++  const bool first_modeset = first_modeset_deferred_;
++  const int64_t commit_start_ns = first_modeset
++                                      ? ResourceManager::GetTimeMonotonicNs()
++                                      : 0;
+   auto result = ExecuteAtomicCommit(*a_args);
+   if (!result) {
+     ALOGE("Failed to commit the frame composition.");
++    if (first_modeset) {
++      // Don't leave the display dark: turn it on without the frame.
++      ALOGE("Committing the deferred first modeset without a frame.");
++      CommitDeferredModeset();
++    }
+     return false;
+   }
+   out_present_fence = result->present_fence;
++  if (first_modeset) {
++    constexpr double kNsPerMs = 1e6;
++    ALOGI("Deferred first modeset committed with the first frame in %.1f ms",
++          double(ResourceManager::GetTimeMonotonicNs() - commit_start_ns) /
++              kNsPerMs);
++    first_modeset_deferred_ = false;
++    // Without a staged config, the commit carried the current config's mode
++    // only to turn the display on: there is no config change to apply.
++    if (!staged_mode_config_id_) {
++      a_args->display_mode.reset();
++    }
++  }
+   ApplyCommitChanges(*a_args, *result);
++  if (first_modeset) {
++    EndFirstModesetDeferral(/*committed=*/true);
++  }
+   return true;
+ }
+ 
+@@ -1650,6 +1786,207 @@ void HwcDisplay::SetConfigGroupsForActiveConfig() {
+   configs_.SanitizeGroups();
+ }
+ 
++/* At boot the internal panel still shows what the firmware left on it. With a
++ * kernel that takes the firmware's pipeline over at the first modeset instead
++ * of resetting the panel, deferring that modeset to the first frame (the boot
++ * animation's) replaces the boot picture with it directly, without the black
++ * modeset buffer in between. Until then nothing is committed for the display:
++ * the client sees the preferred config as active and gets vsync from a timer.
++ */
++bool HwcDisplay::ShouldDeferFirstModeset() {
++  if (is_virtual_ || IsInHeadlessMode()) {
++    return false;
++  }
++
++  // Any other display bound while the internal display's first modeset is
++  // pending (internal_first_modeset_pending: deferred, and no display has
++  // given up waiting for it), such as a monitor connected at boot, waits for
++  // that modeset: its
++  // own would otherwise come first, and a kernel that has not taken the
++  // firmware's pipeline over by then stops that pipeline to set up the other
++  // output, which leaves the internal panel dark until its own first modeset.
++  // The end of the internal display's deferral commits the waiting modesets
++  // (ReleaseWaitingModesets()).
++  if (internal_first_modeset_pending) {
++    StartAwaitingInternalModeset();
++    return true;
++  }
++
++  if (!GetPipe().connector->Get()->IsInternal()) {
++    return false;
++  }
++
++  // Only for the first internal display bound in this process; later binds
++  // (reconnected clients) don't. A restarted process defers again, which only
++  // delays the modeset after a CRTC that ResourceManager::Init() has already
++  // turned off.
++  static std::atomic_bool first_internal_bind_done{false};
++  if (first_internal_bind_done.exchange(true)) {
++    return false;
++  }
++
++  if (!Properties::DeferFirstModeset()) {
++    return false;
++  }
++  internal_first_modeset_pending = true;
++  holds_waiting_modesets_ = true;
++  return true;
++}
++
++bool HwcDisplay::AwaitsInternalModeset() const {
++  return await_internal_modeset_until_ns_ != 0;
++}
++
++void HwcDisplay::StartAwaitingInternalModeset() {
++  if (AwaitsInternalModeset()) {
++    return;
++  }
++  await_internal_modeset_until_ns_ = ResourceManager::GetTimeMonotonicNs() +
++                                     kAwaitInternalModesetNs;
++  displays_awaiting_internal_modeset.push_back(this);
++}
++
++void HwcDisplay::StopAwaitingInternalModeset() {
++  if (!AwaitsInternalModeset()) {
++    return;
++  }
++  await_internal_modeset_until_ns_ = 0;
++  auto &waiting = displays_awaiting_internal_modeset;
++  waiting.erase(std::remove(waiting.begin(), waiting.end(), this),
++                waiting.end());
++}
++
++// The internal display's deferred first modeset is over: the displays waiting
++// for it stop waiting. With |commit| they turn on as their binds would have
++// done; without, they come on with their next frame that has layers.
++void HwcDisplay::ReleaseWaitingModesets(bool commit) {
++  if (!holds_waiting_modesets_) {
++    return;
++  }
++  holds_waiting_modesets_ = false;
++  internal_first_modeset_pending = false;
++
++  const std::vector<HwcDisplay *> waiting = std::move(
++      displays_awaiting_internal_modeset);
++  displays_awaiting_internal_modeset.clear();
++  for (auto *display : waiting) {
++    display->await_internal_modeset_until_ns_ = 0;
++    if (commit && display->first_modeset_deferred_) {
++      display->CommitDeferredModeset();
++    }
++  }
++}
++
++/* SetConfigGroupsForActiveConfig() can't run while the first modeset is
++ * deferred: with the CRTC inactive, a test commit without ALLOW_MODESET fails
++ * for every config. The groups are sent with the hotplug event and can't be
++ * changed later without reconnecting the display, so group the configs that
++ * a seamless change can reach by their timings: those that differ from the
++ * active config only in the vertical front porch (same pixel clock, horizontal
++ * timings, height, vsync width, vertical back porch and flags), like the
++ * 60/120 Hz modes of panels that switch rate by stretching the front porch.
++ * If the kernel turns such a change down after all, the commit falls back to
++ * a full modeset, and CheckConfigGroups() logs it after the first frame.
++ */
++void HwcDisplay::AssignVfpOnlyGroups() {
++  const auto *active_config = GetCurrentConfig();
++  if (!active_config) {
++    ALOGW("Could not fetch active config for config group assignment.");
++    return;
++  }
++
++  const drmModeModeInfo &a = active_config->mode.GetRawMode();
++  for (auto &[_, config] : configs_.hwc_configs) {
++    const drmModeModeInfo &m = config.mode.GetRawMode();
++    const bool vfp_only = m.clock == a.clock && m.hdisplay == a.hdisplay &&
++                          m.hsync_start == a.hsync_start &&
++                          m.hsync_end == a.hsync_end && m.htotal == a.htotal &&
++                          m.hskew == a.hskew && m.vdisplay == a.vdisplay &&
++                          m.vsync_end - m.vsync_start ==
++                              a.vsync_end - a.vsync_start &&
++                          m.vtotal - m.vsync_end == a.vtotal - a.vsync_end &&
++                          m.vscan == a.vscan && m.flags == a.flags;
++    if (!vfp_only) {
++      continue;
++    }
++    ALOGI_IF(config.id != active_config->id,
++             "Config %d (%s) joins the group of config %d (%s)", config.id,
++             config.mode.GetName().c_str(), active_config->id,
++             active_config->mode.GetName().c_str());
++    config.group_id = active_config->group_id;
++  }
++
++  configs_.SanitizeGroups();
++}
++
++// Runs the test commits of SetConfigGroupsForActiveConfig() once the CRTC is
++// active, and logs where they disagree with the groups already sent.
++void HwcDisplay::CheckConfigGroups() {
++  const auto *active_config = GetCurrentConfig();
++  if (!active_config) {
++    return;
++  }
++
++  const std::optional<LayerData> modeset_layer_data = GetModesetLayerData(
++      active_config);
++  for (const auto &[id, config] : configs_.hwc_configs) {
++    if (config.disabled) {
++      continue;
++    }
++    AtomicCommitArgs commit_args = CreateModesetCommit(&config,
++                                                       modeset_layer_data);
++    commit_args.seamless = true;
++    const bool seamless = pipeline_->atomic_commit_sink->TestAtomicCommit(
++        commit_args);
++    const bool grouped = config.group_id == active_config->group_id;
++    ALOGW_IF(seamless != grouped,
++             "Config %d (%s) is %sin the group of active config %d, but a "
++             "change to it %s a full modeset",
++             id, config.mode.GetName().c_str(), grouped ? "" : "not ",
++             active_config->id, seamless ? "does not need" : "needs");
++  }
++}
++
++// Turns the display on without a frame, for when the first frame can't do it.
++bool HwcDisplay::CommitDeferredModeset() {
++  first_modeset_deferred_ = false;
++  const HwcDisplayConfig *config = GetLastRequestedConfig();
++  const bool committed = config != nullptr &&
++                         SetConfig(config->id) == ConfigError::kNone;
++  ALOGE_IF(!committed, "Failed to commit the deferred first modeset.");
++  EndFirstModesetDeferral(committed);
++  return committed;
++}
++
++void HwcDisplay::EndFirstModesetDeferral(bool committed) {
++  first_modeset_deferred_ = false;
++  vsync_worker_->SetHwVsync(true);
++  if (committed) {
++    // Predict vsync from the hardware's phase from now on.
++    vsync_worker_->SetVsyncPeriodNs(GetCurrentVsyncPeriodNs());
++
++    struct timespec boot_ts{};
++    clock_gettime(CLOCK_BOOTTIME, &boot_ts);
++    constexpr int64_t kMsPerS = 1000;
++    constexpr int64_t kNsPerMs = 1000000;
++    ALOGI("First modeset of display %d done at %" PRId64
++          " ms since boot, active config %d",
++          int(handle_),
++          int64_t(boot_ts.tv_sec) * kMsPerS + boot_ts.tv_nsec / kNsPerMs,
++          configs_.active_config_id);
++
++    if (GetPipe().connector->Get()->IsInternal()) {
++      CheckConfigGroups();
++    }
++  }
++
++  // Whether or not this display came on, the displays waiting for it turn on
++  // now. Their modesets run inside this call, under the main lock: after the
++  // first frame, that frame is on screen already, but its present returns only
++  // after them (DisplayPort link training included).
++  ReleaseWaitingModesets(/*commit=*/true);
++}
++
+ std::pair<uint32_t, uint32_t> HwcDisplay::GetSize() const {
+   const auto *config = GetNextConfig();
+   if (config == nullptr) {
+diff --git a/hwc/HwcDisplay.h b/hwc/HwcDisplay.h
+index 61a706e..b0a37b6 100644
+--- a/hwc/HwcDisplay.h
++++ b/hwc/HwcDisplay.h
+@@ -346,6 +346,27 @@ class HwcDisplay : public ICompositorDisplay {
+   // transitions and update the config groups.
+   void SetConfigGroupsForActiveConfig();
+ 
++  // Deferred first modeset (vendor.hwc.drm.defer_first_modeset): the internal
++  // display keeps the picture the firmware left on it until the first frame,
++  // and the displays bound meanwhile wait for its first modeset.
++  bool ShouldDeferFirstModeset();
++  // Puts the configs that differ from the active one only in the vertical
++  // front porch into its group, without test commits.
++  void AssignVfpOnlyGroups();
++  // Logs configs whose group disagrees with a seamless test commit.
++  void CheckConfigGroups();
++  // Commits the deferred modeset without a frame.
++  bool CommitDeferredModeset();
++  void EndFirstModesetDeferral(bool committed);
++  // A display bound, or turned on again, while the internal display's first
++  // modeset is pending waits for that modeset before its own.
++  bool AwaitsInternalModeset() const;
++  void StartAwaitingInternalModeset();
++  void StopAwaitingInternalModeset();
++  // Internal display: ends the wait of the other displays, committing their
++  // deferred modesets if |commit|.
++  void ReleaseWaitingModesets(bool commit);
++
+   void SetColorMatrixToIdentity();
+ 
+   bool Init();
+@@ -369,6 +390,16 @@ class HwcDisplay : public ICompositorDisplay {
+   int64_t staged_mode_change_time_{};
+   std::optional<ConfigId> staged_mode_config_id_{};
+ 
++  // Nothing has been committed for this display yet: the first frame carries
++  // the modeset, or, for a display waiting for the internal display's first
++  // modeset, the end of that wait.
++  bool first_modeset_deferred_{};
++  // Until when this display waits for the internal display's first modeset
++  // (CLOCK_MONOTONIC ns); 0 = not waiting.
++  int64_t await_internal_modeset_until_ns_{};
++  // Internal display: other displays wait for its first modeset.
++  bool holds_waiting_modesets_{};
++
+   std::shared_ptr<DrmDisplayPipeline> pipeline_;
+ 
+   std::unique_ptr<FlatteningController> flatcon_;
+diff --git a/utils/properties.cpp b/utils/properties.cpp
+index c892338..5fad00c 100644
+--- a/utils/properties.cpp
++++ b/utils/properties.cpp
+@@ -100,6 +100,18 @@ auto Properties::ForceHdrSupport() -> bool {
+   return (property_get_bool("vendor.hwc.drm.force_hdr_support", 0) != 0);
+ }
+ 
++/**
++ * Keeps the boot picture that the firmware left on the internal panel until
++ * the first frame, by deferring the first modeset of that display. Only useful
++ * when the kernel takes the firmware's pipeline over at that modeset. It also
++ * groups the configs that differ in the vertical front porch alone without
++ * asking the kernel, which therefore has to change that porch without a
++ * modeset: otherwise each switch between them becomes a full modeset.
++ */
++auto Properties::DeferFirstModeset() -> bool {
++  return (property_get_bool("vendor.hwc.drm.defer_first_modeset", 0) != 0);
++}
++
+ /**
+  * Determine if color pipeline feature is enabled. This uses the color pipeline
+  * plane property to configure color settings instead of color_encoding etc.
+diff --git a/utils/properties.h b/utils/properties.h
+index 728a619..b420126 100644
+--- a/utils/properties.h
++++ b/utils/properties.h
+@@ -41,6 +41,7 @@ class Properties {
+   static auto ForcedHolePunchingEnabled() -> bool;
+   static auto ForceP3Support() -> bool;
+   static auto ForceHdrSupport() -> bool;
++  static auto DeferFirstModeset() -> bool;
+ };
+ 
+ }  // namespace android::drm_hwcomposer
