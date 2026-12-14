@@ -27,7 +27,7 @@
 - **帧编号与时间戳**：参数在CAMIF epoch 0（第20行）中断时应用到下一帧；图像、参数、统计与RDI原始帧按epoch统一编号，同一请求的各路缓冲始终属于同一传感器帧。像素通路、显示与统计缓冲的时间戳取该帧epoch 0的中断时刻（队列标记`V4L2_BUF_FLAG_TSTAMP_SRC_SOE`），RDI缓冲仍为写完时刻。
 - **双IFE**：单个IFE一行最多3840像素，后摄全尺寸（OV13B10为4208列宽，S5K3L6为4160列宽）由两个CSID各取约一半送两个IFE，主IFE持有缓冲，从IFE按主IFE的步幅写右半幅；参数同时下发两侧，统计按条带拆分后合入同一统计缓冲。
 - **出错恢复**：VFE总线错误或CSID FIFO溢出后，像素通路不会自行恢复，内核以`vb2_queue_error()`使相关队列全部失败，用户态收到`EPOLLERR`/`-EIO`后重启数据流（实测60–70 ms恢复出帧）；CSI-2 CRC/ECC错误只使当帧的FULL与显示缓冲失败。
-- **供电与时钟**：CAMSS按各时钟频率投MMCX电压档（屏幕关闭时显示控制器不再抬高MMCX，未投票会导致全尺寸通路溢出甚至整机复位）；`rpmhpd`使MX不低于MMCX，`camcc`为PLL投MX；各CSIPHY使用自己的供电（`linux-patches:patches/dts/0025`、`0026`）。在这份DT中，CSIPHY0/1的供电`vreg_l6d`同时是USB 2.0 PHY与PCIe PHY的供电，CSIPHY2/3的供电`vreg_l6b`同时是CSID、两个DSI PHY与Type-C口1的USB 2.0 PHY的供电；这两条稳压器固定投HPM，不随负载切换（`linux-patches:patches/dts/0037`）。USB与PCIe的PHY、CSID都不设负载，CAMSS为每个CSIPHY各设17.5 mA，低于HPM门限30 mA；若按负载切换，打开一次后摄（CSIPHY0）后`vreg_l6d`会一直被投为LPM直到重启，`vreg_l6b`则在熄屏（DSI PHY关闭）期间被投为LPM。
+- **供电与时钟**：CAMSS按各时钟频率投MMCX电压档（屏幕关闭时显示控制器不再抬高MMCX，未投票会导致全尺寸通路溢出甚至整机复位）；`rpmhpd`使MX不低于MMCX，`camcc`为PLL投MX；各CSIPHY使用自己的供电（`linux-patches:patches/dts/0024`、`0025`）。在这份DT中，CSIPHY0/1的供电`vreg_l6d`同时是USB 2.0 PHY与PCIe PHY的供电，CSIPHY2/3的供电`vreg_l6b`同时是CSID、两个DSI PHY与Type-C口1的USB 2.0 PHY的供电；这两条稳压器固定投HPM，不随负载切换（`linux-patches:patches/dts/0036`）。USB与PCIe的PHY、CSID都不设负载，CAMSS为每个CSIPHY各设17.5 mA，低于HPM门限30 mA；若按负载切换，打开一次后摄（CSIPHY0）后`vreg_l6d`会一直被投为LPM直到重启，`vreg_l6b`则在熄屏（DSI PHY关闭）期间被投为LPM。
 
 ### 2. 视频节点
 
@@ -66,11 +66,11 @@
 
 后摄模组搭载16 KiB EEPROM：OV13B10模组的挂载在`cci1` bus 0的`0x50`（与面板共用1.8V轨，亮屏即应答），S5K3L6模组的在`0x51`（内容见第4节）。高通CCI适配器把一次`I2C_RDWR`中的写地址与读数据分成两次传输执行，中间有停止位；EEPROM按写入的地址指针继续读，所以先写16位大端地址、再读即可读出（也可以用`i2cset`写地址指针后连续调用`i2cget`逐字节读取）。原始转储位于[ov13b10-module-eeprom-0x50.bin](hw/ov13b10-module-eeprom-0x50.bin)。
 
-### 4. 前后摄的两种模组与相机模组探测器（`linux-patches:patches/camera/0042`–`0048`，`linux-patches:patches/dts/0030`、`0034`、`0035`）
+### 4. 前后摄的两种模组与相机模组探测器（`linux-patches:patches/camera/0042`–`0048`，`linux-patches:patches/dts/0029`、`0033`、`0034`）
 
 每个相机接口都可能装两种模组之一：前摄为Hi-846或Xinli的S5K4H7模组，后摄为OV13B10或Lijing的S5K3L6模组。同一接口的两种模组使用相同的供电、复位GPIO与MCLK，只是I2C地址不同。华为Windows驱动包含四种模组的配置（`com.qti.sensormodule.xinli_s5k4h7.bin`、`com.qti.sensormodule.lijing_s5k3l6.bin`等），前摄先探测Hi-846，失败后再探测S5K4H7。
 
-- **设备树**（`linux-patches:patches/dts/0030`、`0034`、`0035`）：每个接口下同时描述两个模组节点，前摄为`&cci2_i2c1`（`i2c-2`）下的`camera@20`（Hi-846）与`camera@2d`（S5K4H7），后摄为`&cci1_i2c0`（`i2c-1`）下的`camera@36`（OV13B10）与`camera@10`（S5K3L6），分别连接`camss`对应端口（前摄`port@3`，后摄`port@0`）下的`endpoint@0`与`endpoint@1`。四个节点的`status`均为`"fail-needs-probe"`，启动时不建立I2C设备。
+- **设备树**（`linux-patches:patches/dts/0029`、`0033`、`0034`）：每个接口下同时描述两个模组节点，前摄为`&cci2_i2c1`（`i2c-2`）下的`camera@20`（Hi-846）与`camera@2d`（S5K4H7），后摄为`&cci1_i2c0`（`i2c-1`）下的`camera@36`（OV13B10）与`camera@10`（S5K3L6），分别连接`camss`对应端口（前摄`port@3`，后摄`port@0`）下的`endpoint@0`与`endpoint@1`。四个节点的`status`均为`"fail-needs-probe"`，启动时不建立I2C设备。
 - **相机模组探测器**（`0045`、`0046`）：`drivers/platform/arm64/huawei-gaokun3-camera-prober.c`，只在`huawei,gaokun3`机型上注册。它为每个接口取一个模组节点（前摄取Hi-846节点，后摄取OV13B10节点）的供电、MCLK与复位GPIO给接口上电：拉低复位，三路供电相隔2 ms依次打开（后摄先在`LDO2_B`上请求2.8V），MCLK设为24 MHz，1 ms后释放复位，再等20 ms。随后按主线`i2c-of-prober`的方式在该接口的CCI总线上对各节点地址做一次单字节读，把应答的节点改为`"okay"`，给接口下电后再由那个节点的驱动正常探测；未装配的节点保持未启用。主线的`i2c_of_probe_component()`只处理全树第一个同类型节点所在的总线，并要求总线节点名为`i2c`，而前后摄的节点都叫`camera`，CCI的总线节点名为`i2c-bus`，`0045`为此新增`i2c_of_probe_component_on_bus()`。`CONFIG_HUAWEI_GAOKUN3_CAMERA_PROBER`必须为`=y`（linux-patches的`flavors/android/config/kernel-config-android.sh`）。内核日志中每个接口有一行结果，如`huawei_gaokun3_camera_prober huawei_gaokun3_camera_prober: rear camera: ovti,ov13b10 at /soc@0/cci@ac4b000/i2c-bus@0/camera@36`；没有模组应答时为`no module answers`。
 - **复位GPIO**：未启用的节点不参与gpiolib的共享GPIO扫描，所以同一接口的两个节点虽引用同一根复位GPIO（前摄`GPIO 15`，后摄`GPIO 7`），它也不是共享GPIO。`CONFIG_GPIO_SHARED_PROXY`仍保持`=y`：若两个已启用的节点共用一根GPIO，gpiolib只经`gpio-shared-proxy`交出这根GPIO，为`=m`时这两个设备会一直等待代理而无法探测。
 - **引脚**：两个接口的MCLK（`GPIO 17`、`GPIO 6`）与复位脚的引脚状态由`tlmm`自身持有（`pinctrl-0`），不写在传感器节点上：探测器在启用节点前就要驱动这些引脚，而TLMM是严格模式的引脚控制器，同一引脚只能属于一个设备。
@@ -190,6 +190,6 @@ HAL实现`android.hardware.camera.provider-V3`，组件说明详见[`device/huaw
     - 手电筒支持20档亮度（`turnOnTorchWithStrengthLevel`，每档10 mA，10–200 mA），SystemUI手电筒磁贴据此提供亮度滑块；档位与`brightness`的换算见`device/huawei/gaokun3/camera/README.md`第四节。
     - 因PMIC LED无硬件帧同步信号，拍照闪光采用预闪常亮策略：收到`AE_PRECAPTURE_TRIGGER_START`时点亮LED并上报`AE_STATE_PRECAPTURE`让AGC收敛，通过`firedPending_`计数在途拍照请求，直至静态JPEG帧曝光完成才熄灭LED。
 11. **传感器朝向（`Device.cpp`）**：
-    - 设备树按横屏使用的方向写安装角：后摄180、前摄0。设备树为面板声明了安装方向（`rotation = <90>`，`linux-patches:patches/dts/0031`），Android的自然方向因此也是横屏，接键盘横放时显示旋转为`ROTATION_0`。
+    - 设备树按横屏使用的方向写安装角：后摄180、前摄0。设备树为面板声明了安装方向（`rotation = <90>`，`linux-patches:patches/dts/0030`），Android的自然方向因此也是横屏，接键盘横放时显示旋转为`ROTATION_0`。
     - `ANDROID_SENSOR_ORIENTATION`直接按设备树的角度计算，并扣掉`libcamera`已用翻转消掉的部分（后摄的180°由水平加垂直翻转读出消掉，ov13b10与s5k3l6都是如此）：两颗都是0。接键盘横放时应用算出的JPEG角为0，交付的画面横放时本来就是正的。
     - JPEG按应用下发的`ANDROID_JPEG_ORIENTATION`转像素；转过时EXIF方向写0（未定义），0°时写1。

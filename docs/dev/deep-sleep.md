@@ -23,7 +23,7 @@ APPS留在RPMh sleep集合里的投票不清空，AOSS就不会关DDR和CX。有
 | | NVMe（`pcie2a`） | Wi-Fi（`pcie4`） |
 |---|---|---|
 | `PERST#` | 拉低 | 拉低 |
-| `vddpe-3v3` | `VCC3_SSD`断电 | `VCC_WLAN_3R9`保持（`linux-patches:patches/dts/0023`） |
+| `vddpe-3v3` | `VCC3_SSD`断电 | `VCC_WLAN_3R9`保持（`linux-patches:patches/dts/0022`） |
 | `WLAN_EN` | 没有 | 设备开了唤醒时保持 |
 
 Windows的PEP表也是这样：D3时拉低SSD的供电，Wi-Fi的3.9 V和`WLAN_EN`不动。`qcom_pcie_deinit_2_7_0()`无条件关`vddpe-3v3`，`skip_pwrctrl_off`只保`WLAN_EN`，所以3.9 V靠`regulator-always-on`。
@@ -46,7 +46,7 @@ UCSI初始化偶尔失败（`PPM init failed`，`/sys/class/typec`为空，见[i
 
 ## Wi-Fi
 
-开着WoW时，固件在`PERST#`拉低后继续运行，关联不断。碰上唤醒条件时，固件拉低`WAKE#`（TLMM 139，经PDC，AOSD里也能叫醒）。PCI核心把它登记成Wi-Fi的专用唤醒中断，低电平触发（主线`071e245ab749`，Linux 7.4已包含）；它只在设备自己的DT节点上找`wake-gpios`，所以这根线写在`wifi@0`上，不在`pcie4`上（`linux-patches:patches/dts/0024`）。从固件字符串和测试推断，固件要在链路走L2、`PERST#`拉低之后才拉这根线，所以`WAKE#`离不开上面断链待机的那几个补丁。Wi-Fi关着时固件不运行，`pcie4`挂起时会打一条`Timeout waiting for L2 entry`，这是预期的。
+开着WoW时，固件在`PERST#`拉低后继续运行，关联不断。碰上唤醒条件时，固件拉低`WAKE#`（TLMM 139，经PDC，AOSD里也能叫醒）。PCI核心把它登记成Wi-Fi的专用唤醒中断，低电平触发（主线`071e245ab749`，Linux 7.4已包含）；它只在设备自己的DT节点上找`wake-gpios`，所以这根线写在`wifi@0`上，不在`pcie4`上（`linux-patches:patches/dts/0023`）。从固件字符串和测试推断，固件要在链路走L2、`PERST#`拉低之后才拉这根线，所以`WAKE#`离不开上面断链待机的那几个补丁。Wi-Fi关着时固件不运行，`pcie4`挂起时会打一条`Timeout waiting for L2 entry`，这是预期的。
 
 默认的唤醒条件只有断线和GTK更新失败（`device/huawei/gaokun3/wifi/wpa_supplicant.conf`的`wowlan_triggers`）。收包唤醒的规则由vendor服务`gaokun3_wifiwake`（`bin/gaokun3-wifi-wake.sh`）设置，做法照ChromeOS：只让推送连接的服务器发来的TCP包叫醒系统。它从`/proc/net/tcp`、`/proc/net/tcp6`找远端端口是5228–5230的已建立连接（Google Play服务的FCM长连接用这几个端口；分不出连接属于哪个应用，别的应用连到这几个端口也会算进去），每个服务器地址一条规则，连同上面两个条件用`iw phy <phy> wowlan enable ... patterns ...`设下去；醒着时每10秒核对一次，地址变了、或者`wpa_supplicant`重设触发条件把规则冲掉了，就重新设。一分钟内被叫醒超过3次、或十分钟内超过10次（`ath11k_wow`的`event_count`），就撤掉规则10分钟，防止唤醒风暴。不走Google推送的应用（比如国内版微信、QQ）匹配不上，还是要等下一次唤醒（见[known-limitations.zh-CN.md](../known-limitations.zh-CN.md)）。Play服务换了服务器之后，要等系统醒着满10秒规则才跟上；走VPN，或者IPv4连接经464XLAT转成IPv6时，`/proc`里的地址和Wi-Fi上的包对不上，规则不会匹配。
 
@@ -97,4 +97,4 @@ Wi-Fi进了D3hot之后、主机发`PME_Turn_Off`之前，固件如果碰上触�
 - 接着电源时单次睡眠最长约55秒，那是health HAL的60秒闹钟，拔线后是600秒。
 - 恢复时链路训练失败，host会留着（`linux-patches:patches/pcie-pm/0002`）。日志是`Device not found`、`Device found, but not active`或`Link failed to come up`之一，接着是`Link didn't come back`，然后按上一节重试。
 - `aosd`的Count比`/sys/power/suspend_stats/success`少，有的睡眠整段不涨：s2idle里几个CPU轮流申请集群下电，固件拒绝后，被拒的CPU几微秒内又申请，跟踪显示这时别的CPU还在固件里、genpd也还算它们下电，它又成了最后一个，就形成循环，这段时间SoC一直醒着，环里几乎没有中断。`linux-patches:patches/pcie-pm/0008`让被固件拒绝（`-EPERM`）的CPU在s2idle里先忙等3 ms再申请，之后没有再见到环；固件拒绝的原因还不知道。别的失败（`-EOPNOTSUPP`，没下电就返回）不在环里，不等。判断：`/sys/devices/system/cpu/cpu*/cpuidle/state1/s2idle/usage`八个CPU加起来，一次睡眠涨8到十来次，一觉涨几千以上就是环。偶尔被拒还会有（一夜几次到二十次左右），每次多等3 ms，这是预期的。
-- `vendor.hexagonrpcd-sdsp`退出码4、`Could not attach to FastRPC node: No space left on device`：`drivers/misc/fastrpc.c`每冻结一次泄漏一个ctx编号，用完255个之后就起不来，不是SLPI崩溃。`linux-patches:patches/core/0013`修了这个问题，还看到的话先确认内核带着它。
+- `vendor.hexagonrpcd-sdsp`退出码4、`Could not attach to FastRPC node: No space left on device`：`drivers/misc/fastrpc.c`每冻结一次泄漏一个ctx编号，用完255个之后就起不来，不是SLPI崩溃。主线`28b1f55cba43`（v7.4-rc7起包含）修了这个问题，还看到的话先确认内核带着它。

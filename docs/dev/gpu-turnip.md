@@ -70,7 +70,7 @@ Mesa 26.2起由上游提交`c22e4022a86`（“tu: Implement deferred image creat
 2. 按查询到的modifier（如`DRM_FORMAT_MOD_QCOM_COMPRESSED`或`DRM_FORMAT_MOD_LINEAR`）与plane布局完整初始化图像，使Turnip的布局与Gralloc实际分配的UBWC布局一致。
 3. 调用`vk_android_import_anb_memory()`将DMA-BUF fd导入为`VkDeviceMemory`并绑定，映射正确的GPU IOVA。
 
-## 三、GPU SMMU上下文故障中断（`linux-patches:patches/dts/0028`）与失速（Stall-on-Fault）
+## 三、GPU SMMU上下文故障中断（`linux-patches:patches/dts/0027`）与失速（Stall-on-Fault）
 
 ### 1. 中断号错位与死锁链
 
@@ -83,11 +83,11 @@ SC8280XP的GPU SMMU（`3da0000.iommu`，`qcom,sc8280xp-smmu-500`）在`msm_iommu
 3. 随后GPU进入空闲休眠时，GMU固件尝试抽空总线但永远等不到空闲，报`HFI_H2F_MSG_GX_BW_PERF_VOTE`超时（`-110`），`cx gdsc`无法塌缩。
 4. 内核尝试调用`a6xx_recover`复位GPU，但复位路径写寄存器同样走已冻结的AHB路径，最终导致GPU恢复工作队列永久卡死。
 
-`linux-patches:patches/dts/0028`是上游的修正（qcom树`arm64-for-7.5`分支，`89083b1e9e31`），按CB顺序改为SPI 680–688与703。应用之后，GPU页错误会进入`adreno_fault_handler`：`dmesg`打印`*** gpu fault: ttbr0=... iova=... dir=... type=...`，`/proc/interrupts`中`arm-smmu-context-fault`（GIC INTID 712起）的计数随之增加。
+`linux-patches:patches/dts/0027`是上游的修正（qcom树`arm64-for-7.5`分支，`89083b1e9e31`），按CB顺序改为SPI 680–688与703。应用之后，GPU页错误会进入`adreno_fault_handler`：`dmesg`打印`*** gpu fault: ttbr0=... iova=... dir=... type=...`，`/proc/interrupts`中`arm-smmu-context-fault`（GIC INTID 712起）的计数随之增加。
 
 ### 2. 内核的故障处理
 
-`linux-patches:patches/dts/0028`之后故障完全由内核处理。在A690上用Vulkan计算着色器经buffer device address向未映射地址写入，实测如下：
+`linux-patches:patches/dts/0027`之后故障完全由内核处理。在A690上用Vulkan计算着色器经buffer device address向未映射地址写入，实测如下：
 
 - **少量故障**：一次提交向512页以内的未映射地址写入时，第一次故障冻结该笔事务并进入`adreno_fault_handler`。内核打印`*** gpu fault`，关闭失速，生成devcoredump（`/sys/class/devcoredump/devcd*`），再写`RESUME`终止该笔事务。作业正常结束，写入被丢弃，应用不受影响。失速至少关闭500 ms，并且要等devcoredump被读取或删除（5分钟后自动删除）、下一次提交时才重新开启，在此之前的故障直接终止，不再生成devcoredump。含`fault-info`一节的devcoredump说明事务确实被冻结过（`FSR.SS`）；GPU挂起复位时也会生成devcoredump，但没有这一节。
 - **大量故障**：一次提交向768页及以上写入，或经错误指针连续写入256 KB（65535次写入）时，内核只报告前两次故障，约150 ms后硬件挂起检测触发`hangcheck recover`复位GPU。出错的进程收到`VK_ERROR_DEVICE_LOST`，其他进程不受影响。若一直清除`CFCFG`、只用终止模式，同样的负载不会使GPU挂起；但大量故障说明应用本身已经出错，出错的应用收到设备丢失错误是预期行为，本项目沿用上游内核的默认处理。
@@ -135,9 +135,9 @@ SC8280XP的GPU SMMU（`3da0000.iommu`，`qcom,sc8280xp-smmu-500`）在`msm_iommu
 - tracefs的`drm_msm_gpu/msm_gpu_preemption_trigger`和`msm_gpu_preemption_irq`记录每次切换，两者应一一对应；`msm_gpu_submit`的`ring=`字段显示每次提交进了哪个ring。
 - GPU挂死时用Mesa的`crashdec -f`解码devcoredump（`/sys/class/devcoredump/devcd*/data`，5分钟后自动删除）；A690要先把dump里的`revision: 0 (06090000)`改成`revision: 690 (6.9.0.0)`。只需查看GMU HFI消息、GMU固件trace或`ring0`当前位置附近的PM4包时，可以用[`scripts/gmu-forensics/`](../../scripts/gmu-forensics/README.md)中的解析脚本。
 
-## 六、GPU的DDR带宽投票（`linux-patches:patches/dts/0029`）
+## 六、GPU的DDR带宽投票（`linux-patches:patches/dts/0028`）
 
-GPU的每档OPP在`opp-peak-kBps`中声明对DDR（`ebi`）的峰值带宽投票，devfreq切换频率时由OPP框架经interconnect提交给RPMh。主线的取值漏乘了DDR接口宽度（4字节），实际填的是DDR频率（kHz），投票只有应有值的四分之一。`linux-patches:patches/dts/0029`是已提交上游、尚待评审的修正，改为1804000、6220000、10944000 kB/s（对应DDR 451、1555、2736 MHz）。
+GPU的每档OPP在`opp-peak-kBps`中声明对DDR（`ebi`）的峰值带宽投票，devfreq切换频率时由OPP框架经interconnect提交给RPMh。主线的取值漏乘了DDR接口宽度（4字节），实际填的是DDR频率（kHz），投票只有应有值的四分之一。`linux-patches:patches/dts/0028`是已提交上游、尚待评审的修正，改为1804000、6220000、10944000 kB/s（对应DDR 451、1555、2736 MHz）。
 
 修正之前，GPU即使在最高频率，投票（2.7 GB/s）也低于NVMe控制器（`1c20000.pcie`）常驻的3.94 GB/s，DDR档位实际由NVMe的投票决定，GPU可用的带宽与自身频率无关。修正之后，GPU在410 MHz及以上会提高DDR档位；270 MHz的投票（1.8 GB/s）仍低于NVMe的投票，界面合成等轻载下DDR档位不变。
 
