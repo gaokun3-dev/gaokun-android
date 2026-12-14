@@ -42,7 +42,7 @@ CRDROID_PROPS="ro.crdroid.version"
 # 代价：带 MATCH_UNINSTALLED_PACKAGES 查询的检测器仍能看到它。卸前把 APK 备份到 $DIR/apk/，
 # 任何一个备份失败就不卸（否则装不回来）。unhide 先 install-existing，不行再从备份装。
 # ⓘ 这两个包都是只装给 user 0 的第三方应用：uninstall --user 0 时"其他用户都没装" ⇒ 整包删除（APK 删掉、-k 只留数据，
-#   crDroid frameworks/base …/pm/DeletePackageHelper.java:494-504），install-existing 必然 INSTALL_FAILED_INVALID_URI
+#   crDroid frameworks/base …/pm/DeletePackageHelper.java 的 executeDeletePackageLIF()），install-existing 必然 INSTALL_FAILED_INVALID_URI
 #   （InstallPackageHelper.java installExistingPackageAsUser 里 pkgSetting.getPkg() == null）⇒ 实际总是走备份。
 #   留着 install-existing 是给多用户 / 系统应用的情况。
 HIDE_PKGS="com.resukisu.resukisu bin.mt.termex"

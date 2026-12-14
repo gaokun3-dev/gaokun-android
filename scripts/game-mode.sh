@@ -48,7 +48,7 @@ DEV_SCRIPT="$HERE/game-mode-device.sh"
 REMOTE_DIR=/data/local/tmp/gk3-game-mode
 REMOTE_SCRIPT=/data/local/tmp/gk3-game-mode-device.sh
 
-# 打印第 2 行起连续的注释块（不写死行号：加用法行后原来的 '2,38p' 会截断）
+# 打印 shebang 之后连续的注释块（不写死行范围，增删用法行时不必同步修改）
 usage() { awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "$0"; exit 1; }
 
 # ---- 设备选择：-s 指定；否则用第一台 device 状态的（USB/TCP 同机时都行）----

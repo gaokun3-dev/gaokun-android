@@ -10,7 +10,7 @@
 #  2. ★ 清单的 `timestamp` 必须【等于】该构建的 `ro.build.date.utc`。
 #     `createjson.sh` 有时填的是打包时刻；那会让装上此版本后 Updater
 #     **永远显示"有更新"**，而那正是同一个版本。
-#     判据在 `UpdatesRepository.kt:113-115`（`==` 视为当前、`<` 视为更旧）。
+#     判据在 Updater 的 `UpdatesRepository.kt` 的 `filterUpdates()`（`==` 视为当前、`<` 视为更旧）。
 #  3. ★ 顺序：产物先传，清单最后传。否则中间状态的清单会指向不存在的文件。
 #
 # 还有两条不是断言但同样致命的，写在这里免得再犯：
@@ -50,7 +50,7 @@
 #   ★ 版本属性：
 #     GK3_VERSION  项目版本号（如 0.8.0-alpha）。device.mk 把它写成 vendor 属性
 #                  ro.vendor.gaokun3.version（PRODUCT_VENDOR_PROPERTIES；ro.vendor. 前缀在 vendor 允许
-#                  清单里，refs/lineage-sepolicy/build/soong/selinux_contexts.go:377）。
+#                  清单里，system/sepolicy 的 build/soong/selinux_contexts.go 中 checkVendorPropertyNamespace()）。
 #                  第 2 步断言 vendor/build.prop 里那一行 = 这个值（--stage-only 只警告）。
 #                  非 --stage-only（含 --dry-run）必须设：属性是【构建时】烤进去的，
 #                  所以构建候选版时和用 --no-build 发它时要设【同一个】GK3_VERSION。
@@ -61,12 +61,12 @@
 #   ★ 验收闸门：正式发版前必须有【这个戳】的 accept.sh 验收报告且全过。
 #     GK3_ACCEPT_REPORT  scripts/accept.sh 写的 report.txt 的路径。
 #                  ⚠️ 为什么要手动 scp：accept.sh 在【维护者的 Mac】上跑（它走 adb 连设备），报告写在那边的
-#                  out/accept/<戳>-<时间>/report.txt（accept.sh:49-51）；本脚本在【构建机】上跑。两台机器，
+#                  out/accept/<戳>-<时间>/report.txt（accept.sh 开头的 OUT、REPORT）；本脚本在【构建机】上跑。两台机器，
 #                  报告不会自己过来。做法：scp out/accept/<戳>-<时间>/report.txt 构建机:… 再设这个变量。
 #                  没设时退而找 $GK3_REPO/out/accept/<本版戳>-*/report.txt 里最新的一份（目录名按时间排序）。
-#     判据全按 accept.sh 的实际输出：① 第一行含 profile=release 且不含"只读"（:75）；
-#     ② 有一行恰好是 "  [PASS] A1 ro.build.date.utc = <本版戳>"（:73、:81；没给 --stamp 跑出来的那一行
-#     后面带"（没给 --stamp，只记录）"，不算）；③ 最后一条"═══ 汇总："行含"FAIL 0 "、不含"中断（adb 掉线）"（:65、:340）。
+#     判据全按 accept.sh 的实际输出：① 第一行含 profile=release 且不含"只读"（开头 say 打出的标题行）；
+#     ② 有一行恰好是 "  [PASS] A1 ro.build.date.utc = <本版戳>"（chk 与 A1 那一项；没给 --stamp 跑出来的那一行
+#     后面带"（没给 --stamp，只记录）"，不算）；③ 最后一条"═══ 汇总："行含"FAIL 0 "、不含"中断（adb 掉线）"（lost() 与末尾的汇总）。
 #     拦不拦：只有真要往 ota/ 发的那一次（不带 --dry-run、不带 --stage-only）拦；
 #     --dry-run 与 --stage-only 只警告 —— 候选版就是用 --dry-run 构建出来的，那时它的戳刚生成、
 #     不可能已经有验收报告；验完再用 --no-build（可先加 --dry-run 彩排一遍看警告）发。
@@ -316,11 +316,11 @@ else
     #   见 docs/dev/android-bringup.md。
     export BUILD_NUMBER=${BUILD_NUMBER:-$(date -u +%Y%m%d%H%M%S)}
     echo "  BUILD_NUMBER=${BUILD_NUMBER}（进指纹的 incremental）"
-    # vendor/build.prop 是 Make 生成的（crDroid 16 build/make/core/sysprop.mk:216），规则只依赖
-    #   属性文件（同文件 :127），日期是命令运行时才 `cat` 的（config.mk:874 BUILD_DATETIME_FROM_FILE）
+    # vendor/build.prop 是 Make 生成的（crDroid 16 build/make/core/sysprop.mk 的 INSTALLED_VENDOR_BUILD_PROP_TARGET），
+    #   规则只依赖属性文件（同文件 build-properties 宏里的规则），日期是命令运行时才 `cat` 的（config.mk 的 BUILD_DATETIME_FROM_FILE）
     #   ⇒ 增量构建里 vendor 属性没变就不重生成，日期 / 指纹 / incremental 停在老构建
     #   （v0.7.0–v0.7.1 的 vendor 一直是 09-28 的 1790597477）。删掉输出逼它重跑。
-    #   （行号取自 AOSP 的 build/make，crDroid 16 的 build/make 待构建机核实；第 2 步有断言把关。）
+    #   （以上依据 AOSP 的 build/make，crDroid 16 的 build/make 待构建机核实；第 2 步有断言把关。）
     rm -f "$OUT/vendor/build.prop"
     m -j"$(nproc)" bacon superimage
 fi
@@ -436,7 +436,7 @@ fi
 #     含 adb 的 persist.sys.usb.config —— init 按 system → system_ext → vendor → odm → product
 #     加载、后者覆盖前者（lineage_gaokun3.mk 的机制 2），所以哪一份都不能有；
 #   · 且至少有一处 ro.adb.secure=1 —— adbd 读它时缺省按 false（lineage_gaokun3.mk 引的
-#     adb/daemon/main.cpp:223-226），"哪儿都没写"等于不要授权；
+#     adb/daemon/main.cpp 的 adbd_main()），"哪儿都没写"等于不要授权；
 #   · product/etc/security/adb_keys 不存在或为空（/adb_keys 是指向它的符号链接）。
 #     ⚠️ 开发构建之后接着编发布构建，out/ 里可能残留上一次装进去的 adb_keys，
 #     而镜像是从 out/ 的目录打的 —— 这里照拦，先 `m installclean` 再编。
@@ -693,8 +693,8 @@ ok "发版说明已就位：$HOST/relnotes/latest.md（= ${RN_LATEST#$REPO/}）"
 # 清单最后传，且 download 指向刚上传的那个 zip
 # ★ GK3_OS_SDK_LEVEL（2026-10-30，让 A16 用户直接升 A17）：覆盖清单的 os_sdk_level。
 #   Updater 遇到 os_sdk_level > 本机 SDK_INT 且没设 crdroid.updater.allow_major_upgrades 就判 VERSION_UNSUPPORTED
-#   （packages/apps/Updater InstallUtils.kt:30-31）；写成 36 后 A16（36）照常能装。代价：SDK 37 的机器把它当成
-#   "更旧的 Android" 滤掉（UpdatesRepository.kt:131）—— 只有 A16 用户还要从这份清单升级时才设。
+#   （packages/apps/Updater InstallUtils.kt 的 getBlockedReason()）；写成 36 后 A16（36）照常能装。代价：SDK 37 的机器把它当成
+#   "更旧的 Android" 滤掉（UpdatesRepository.kt 的 filterUpdates()）—— 只有 A16 用户还要从这份清单升级时才设。
 python3 - "$S/gaokun3.json" "$(basename "$ZIP")" "$HOST" "${GK3_OS_SDK_LEVEL:-}" <<'PY'
 import json, sys
 path, zipname, host, sdk = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]

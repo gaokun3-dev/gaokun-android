@@ -24,7 +24,7 @@
 
 ## 2. 按应用UID伪装内核版本（`linux-patches:flavors/android/patches/core/0008`）
 
-在1.0.0-rc.2和rc.3中，旧版`linux-patches:flavors/android/patches/core/0008`直接覆写全局`init_uts_ns`，导致全系统都读到`6.6.30-android15-8-g0a4d3c12b3`。但这会让系统组件也误以为运行在6.6内核上（例如crDroid 13 / Android 17的`netd`在读到6.6版本时会启用未在主线7.2上验证过的L4S BPF路径，`BpfHandler.cpp:174-178`），在`adb shell`和系统设置中也看不到真实内核版本。
+在1.0.0-rc.2和rc.3中，旧版`linux-patches:flavors/android/patches/core/0008`直接覆写全局`init_uts_ns`，导致全系统都读到`6.6.30-android15-8-g0a4d3c12b3`。但这会让系统组件也误以为运行在6.6内核上（例如crDroid 13 / Android 17的`netd`在读到6.6版本时会启用未在主线7.2上验证过的L4S BPF路径，见`BpfHandler.cpp`的`initPrograms()`），在`adb shell`和系统设置中也看不到真实内核版本。
 
 因此现行方案改为**仅对应用UID返回设定的版本串**，可在"设置 → 系统 → 内核版本伪装"中开关或修改，重启后生效：
 

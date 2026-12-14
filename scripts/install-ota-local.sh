@@ -82,9 +82,10 @@ ok "ESP 的 $DEF"
 #   ⇒ 第 4 步改成 ①`bootctl set-active-boot-slot <旧槽>` 把 BCAB 撤回旧槽 ②OneShot 指向新槽的
 #   【直连条目】（绕过入口）去验收 ③验收通过后再显式 set-active 到新槽。新槽起不来：OneShot 已消费 → 入口按 BCAB 回旧槽。
 #   为什么撤回不会坏事（构建机 crDroid 树核过）：libsnapshot 只按"开机的槽后缀 ≠ 更新源槽"判定 Target
-#   （system/core/fs_mgr/libsnapshot/snapshot.cpp:326-334），update_engine 的合并只等当前槽 marked successful
-#   （system/update_engine/aosp/cleanup_previous_update_action.cc:231-238），都不看 BCAB 的 active；
-#   合并完成后它把另一槽标成不可启动（同文件 :360-362）⇒ 即使忘了第 ③ 步，入口也只剩新槽可选。
+#   （system/core/fs_mgr/libsnapshot/snapshot.cpp 的 SnapshotManager::GetCurrentSlot()），update_engine 的合并只等当前槽
+#   marked successful（system/update_engine/aosp/cleanup_previous_update_action.cc 的
+#   CheckSlotMarkedSuccessfulOrSchedule()），都不看 BCAB 的 active；
+#   合并完成后它把另一槽标成不可启动（同文件 WaitForMergeOrSchedule() 的 MergeCompleted 分支）⇒ 即使忘了第 ③ 步，入口也只剩新槽可选。
 #   合并进行中重启：入口读 VAB 的 merge_status、强制进目标槽（gk3boot 仓库的 QEMU 场景 vab-merging）。
 #   想沿用"直接进新槽、靠入口 tries 回滚"（自动回滚实机验过，但硬挂死要人按电源键）：设 GK3_TRUST_GK3BOOT=1。
 GK3E=$(S 'ls /mnt/gaokun3_ota_install/loader/entries/ 2>/dev/null | grep -E "^gk3(boot|prev)-android-"' | tr -d '\r')
@@ -147,14 +148,14 @@ echo "═══ 3. 等装完 ═══"
 #   **中间步骤**那几行（"finished UpdateBootFlagsAction with code
 #   ErrorCode::kSuccess"），开装 3 秒就报"终态"。★ update_engine 每个
 #   action 结束都打一行 ErrorCode —— **只有带 "finished last action" 的
-#   那行才是终态**。真正的成功标记是 update_attempter_android.cc:770 的
+#   那行才是终态**。真正的成功标记是 update_attempter_android.cc 的 ProcessingDone() 打的
 #   "Update successfully applied, waiting to reboot."
 DONE=""
 for i in $(seq 1 180); do
     # ⚠️★ 第三次踩（2026-09-14）：logcat 里【上一轮】残留的 "finished last action
     #   CleanupPreviousUpdateAction ... kSuccess" 让脚本在装到 30% 时就报"最后一个 action 成功"，
     #   接着第 4 步把 default 掰回去 —— 而真正装完后 boot_control 又把 default 改成新槽，安全网等于没做。
-    #   ★ 只认 update_attempter_android.cc:770 的 "Update successfully applied"（成功）与
+    #   ★ 只认 update_attempter_android.cc 的 ProcessingDone() 打的 "Update successfully applied"（成功）与
     #   "Update failed" / 非 kSuccess 的 ErrorCode（失败）；"finished last action" 一律不算。
     L=$(A logcat -d 2>/dev/null | grep "update_engine" \
         | grep -E "Update successfully applied|Update failed|ErrorCode::k[A-Za-z]+\)? *$" \

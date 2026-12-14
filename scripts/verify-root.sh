@@ -72,7 +72,7 @@ else
 fi
 
 echo "═══ 4. 回归：SELinux 还是 permissive ═══"
-# ⚠️ init.c:268 在【后加载】分支里会 setenforce(true)。我们是内建，不该走到那儿，
+# ⚠️ BakaSU kernel/core/init.c 的 kernelsu_init() 在【后加载】分支里会 setenforce(true)。我们是内建，不该走到那儿，
 #    但这条值得每次都验 —— 本机没写 sepolicy，被切成 enforcing 会大面积失效。
 SE=$(A 'getenforce')
 [ "$SE" = "Permissive" ] && ok "getenforce = Permissive" || bad "getenforce = ${SE}（被改了？）"

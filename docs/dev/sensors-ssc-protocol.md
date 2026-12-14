@@ -6,7 +6,7 @@
 
 ## 1. 为什么重写客户端而不移植`libssc`
 
-Linux桌面端常用的`libssc`依赖`glib-2.0`、`gio`、`gobject`、`qmi-glib`（`libqmi`）与`libprotobuf-c`（`libssc/meson.build:74-87`），整套GLib依赖栈不适合引入Android vendor分区。而SSC协议本身的逻辑很薄（`.proto`共8个文件389行），AOSP自带`protoc`与`libprotobuf-cpp-lite`，在`Android.bp`中用`proto: { type: "lite", canonical_path_from_root: false }`直接编译`.proto`并静态链接`libprotobuf-cpp-lite`（同时补`shared_libs: ["liblog"]`满足`__android_log_write`符号）即可。
+Linux桌面端常用的`libssc`依赖`glib-2.0`、`gio`、`gobject`、`qmi-glib`（`libqmi`）与`libprotobuf-c`（`libssc`的`meson.build`），整套GLib依赖栈不适合引入Android vendor分区。而SSC协议本身的逻辑很薄（`.proto`共8个文件389行），AOSP自带`protoc`与`libprotobuf-cpp-lite`，在`Android.bp`中用`proto: { type: "lite", canonical_path_from_root: false }`直接编译`.proto`并静态链接`libprotobuf-cpp-lite`（同时补`shared_libs: ["liblog"]`满足`__android_log_write`符号）即可。
 
 ## 2. 协议分层结构
 
@@ -24,7 +24,7 @@ AF_QIPCRTR socket（QRTR）
 
 ### 2.1 第一层：QRTR服务发现
 
-* `AF_QIPCRTR = 42`（`bionic/libc/include/sys/socket.h:169`）
+* `AF_QIPCRTR = 42`（`bionic/libc/include/sys/socket.h`）
 * `QRTR_PORT_CTRL = 0xfffffffe`、`QRTR_TYPE_NEW_LOOKUP = 10`、`QRTR_TYPE_NEW_SERVER = 4`、`struct qrtr_ctrl_pkt`（`bionic/libc/kernel/uapi/linux/qrtr.h`）
 * 服务号**400**对应`QMI_SERVICE_SSC`（本机实测位于`instance 1, node 9, port 13`）。
 
@@ -32,7 +32,7 @@ AF_QIPCRTR socket（QRTR）
 
 ### 2.2 第二层：QMI over QRTR线格式
 
-QRTR上的QMI报文**不包含**QMUX头或`libqmi`内部marker字节（见`qmi-endpoint-qrtr.c:547-548`与`qmi-message.c:664-678`），socket直接收发7字节`service_header`加TLV序列：
+QRTR上的QMI报文**不包含**QMUX头或`libqmi`内部marker字节（见`qmi-endpoint-qrtr.c`的`endpoint_send()`与`qmi-message.c`的`qmi_message_get_data()`），socket直接收发7字节`service_header`加TLV序列：
 
 ```c
 struct service_header {      /* PACKED，共7字节 */
@@ -116,7 +116,7 @@ Protobuf层常用`msg_id`（`libssc/src/libssc-sensor*-private.h`）：
 
 ### 3.2 `hexagonrpcd`与会话生命周期约束
 
-1. **VFS根目录与CRLF路径处理**：DSP固件在Windows环境下编译，通过FastRPC请求的文件路径每段末尾均带有`\r`（CR）。本仓使用的`hexagonrpcd`在通用分段解析函数`copy_segment_and_advance()`（`hexagonfs.c:179`）中统一剥离末尾`\r`，因此物理目录`/vendor/etc/hexagonrpcd-root/`下无需创建带`\r`后缀的符号链接即可由`PRODUCT_COPY_FILES`正常部署（详见[`device/huawei/gaokun3/hexagonrpcd-root/README.md`](https://github.com/gaokun3-dev/android_device_huawei_gaokun3/blob/lineage-24.0/hexagonrpcd-root/README.md)）。
+1. **VFS根目录与CRLF路径处理**：DSP固件在Windows环境下编译，通过FastRPC请求的文件路径每段末尾均带有`\r`（CR）。本仓使用的`hexagonrpcd`在通用分段解析函数`copy_segment_and_advance()`（`hexagonfs.c`）中统一剥离末尾`\r`，因此物理目录`/vendor/etc/hexagonrpcd-root/`下无需创建带`\r`后缀的符号链接即可由`PRODUCT_COPY_FILES`正常部署（详见[`device/huawei/gaokun3/hexagonrpcd-root/README.md`](https://github.com/gaokun3-dev/android_device_huawei_gaokun3/blob/lineage-24.0/hexagonrpcd-root/README.md)）。
 2. **`sensors/registry/registry`必须为空文件**：0字节文件受控于`device/huawei/gaokun3/etc/hexagonrpcd-empty-registry`。若使用`sscregistrygen`预生成142个注册表文件，会导致加速度计等全部失效；保持空文件可让DSP回退至默认启用全部传感器。此外，`sensors/sns_reg.conf`必须使用约400字节的`version=1`文本格式，不能使用2423字节的DriverData JSON格式。
 3. **启动后沉降窗口**：`registry`服务比物理传感器更早完成注册。`hexagonrpcd`启动后约需20秒物理传感器才可被查到，客户端初始化轮询窗口需留足40–60秒。
 4. **单客户端长会话与按订阅启停**：每次在SSC上新建并丢弃`SscClient`都会残留会话状态，反复重建会话会破坏SSC的传感器枚举，直至重启`hexagonrpcd`才恢复。因此[`SscHub`](https://github.com/gaokun3-dev/android_device_huawei_gaokun3/blob/lineage-24.0/sensors-hal/SscHub.cpp)由单一线程独占一个`SscClient`，无订阅者时在同一会话内发送`msg_id=10`（Disable）停流以允许SLPI在息屏期间进入休眠，有订阅者时在同一会话内重新`EnableContinuous`。

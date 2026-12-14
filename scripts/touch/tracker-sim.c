@@ -8,7 +8,7 @@
  *   cc -O2 -o tracker-sim tracker-sim.c && ./tracker-sim
  */
 /* 把 hx_track_contacts 的逻辑原样搬过来，喂直线匀速运动，看哪个速度下输出消失。
- * 逻辑逐行对照 refs/gaokun-buildbot/drivers/touchscreen-hx83121a/hx-algo.c:960-1120 */
+ * 逻辑逐行对照 linux-gaokun-buildbot 的 drivers/touchscreen-hx83121a/hx-algo.c 中的 hx_track_contacts() */
 #include <stdio.h>
 #include <stdbool.h>
 #include <string.h>

@@ -11,7 +11,7 @@
 #
 # 每一项都对应一个真实踩过的失败模式，别删：
 #   门控属性        —— ★最阴：不设 = 服务在、IComponentStore 也在、但零个组件，
-#                      而且不报任何错（V4L2ComponentStore.cpp:29-79）
+#                      而且不报任何错（V4L2ComponentStore.cpp 的 V4L2ComponentStore::Create()）
 #   /dev/video* 属主 —— 服务跑 user media，默认 root:root 0600 打不开
 #   扩展 seccomp     —— 不装就在真干活时被 SIGSYS 打死（blocked syscall: eventfd2）
 #   编码器只开avc/hevc、并发3 —— 每路编码器ARP有自己的CP非像素槽位，第四路要在分配时被拒、回退软编；

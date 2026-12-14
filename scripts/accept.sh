@@ -206,7 +206,7 @@ else
     T0=$(R 'date "+%m-%d %H:%M:%S.000"')
     R "$MS -r 48000 -c 2 -t 5 -T" > "$OUT/mic-smoke.txt" 2>&1
     r=$(grep -a '^RESULT:' "$OUT/mic-smoke.txt" | tail -1)
-    # 成功行是 "RESULT: PASS (开头静音 N ms)"（device/huawei/gaokun3/audio/tools/mic-smoke.c:511），不能精确比较
+    # 成功行是 "RESULT: PASS (开头静音 N ms)"（device/huawei/gaokun3/audio/tools/mic-smoke.c 的 main()），不能精确比较
     case $r in
         "RESULT: PASS"*) pass A13 "$r" ;;
         *) fail A13 "${r:-没有 RESULT 行}（见 mic-smoke.txt）" ;;
@@ -227,7 +227,8 @@ else
     R "grep -c libgaokunhisteneffect.so /proc/${EP%% *}/maps" | grep -qv '^0$' \
         && pass A14 "effect HAL 已加载 libgaokunhisteneffect.so" || fail A14 "effect HAL 的 maps 里没有 libgaokunhisteneffect.so"
 fi
-# 只数 effect 相关的行（原始报错的形状见 device/huawei/gaokun3/effects/README.md:265-267：soundfx 路径 + effect HAL 进程）；
+# 只数 effect 相关的行（报错里是 soundfx 路径 + effect HAL 进程；来由见 device/huawei/gaokun3/effects/README.md
+#   “架构与构建集成”一节的 APEX 链接器命名空间放行）；
 # App / 游戏自己的 linker 命名空间报错不归这一项，只记一笔
 NSRE='soundfx|histen|audio\.effect'
 NSL=$(R 'logcat -b all -d 2>/dev/null | grep -v "adbd service requested" | grep "not accessible for the namespace"')
@@ -267,7 +268,7 @@ N=$(since system_server_crash | wc -l | tr -d ' ')
 #   App      —— tombstone 的 "uid:" ≥ 10000（应用 / isolated 进程），或 /data/app 下的可执行文件：判 WARN
 #   系统进程 —— 其余（镜像里的路径、zygote64、media.codec 这类裸名、读不出来的）：判 FAIL
 # 不按"名字带点"认 App：media.codec / media.swcodec 这些系统服务的进程名也带点。
-# 头两行的格式见 AOSP system/core 的 debuggerd/libdebuggerd/tombstone_proto_to_text.cpp:112-114
+# 头两行的格式见 AOSP system/core 的 debuggerd/libdebuggerd/tombstone_proto_to_text.cpp 的 print_thread_header()
 # 人工冒烟、跑游戏之后再跑 accept 时，游戏自己的 native 崩溃不该被算成系统回归
 NT=0; NTT=0; NTA=0
 for f in $(since SYSTEM_TOMBSTONE); do
