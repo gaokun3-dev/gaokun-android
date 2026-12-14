@@ -17,9 +17,9 @@ DSPP在PCC前面有一个3D LUT（`0018`）。它的13点模式有两个存储�
 - 按连接器的`Colorspace`选存储体：`BT709_YCC`用sRGB，`DCI-P3_RGB_D65`和`Default`用P3。`Default`对应“鲜艳”档，见下文。
 - 13点重采样和工厂17点LUT的平均色差约0.2，按面板模型两者的准确度相同（sRGB平均色差约1.1）。以前化简成3×3 PCC矩阵时是5.6。
 - PCC只做CTM（夜间模式等），排在3D LUT后面，作用在校准后的面板值上。外接显示器不受影响。
-- CRTC要设过CTM或gamma LUT才会分到DSPP。Android的HWC每次都带CTM，所以Android上一直有校准；从没设过这两者的DRM客户端（例如fbcon）没有校准。
+- CRTC要设过CTM或gamma LUT才会分到DSPP。Android的HWC每次都带CTM，所以Android上除开机动画期间外一直有校准（见下）；从没设过这两者的DRM客户端（例如fbcon）没有校准。
 - 不设`Colorspace`的客户端得到的是P3存储体，即“鲜艳”的效果；以前得到的是sRGB校准。
-- `msm.panel_calibration=0`运行时关掉校准，默认打开。
+- `msm.panel_calibration=0`运行时关掉校准，默认打开。Android上`init.gaokun3.rc`在`on init`时把它设为0、开机完成时设为1：开机动画以面板原生颜色显示，与固件画面一致，色温在切换到锁屏时才变化。因此启动参数里的`msm.panel_calibration=0`只到开机完成为止；开机完成后写入0才会保持，框架软重启后又恢复为1。
 - 两张表缺一张、校验失败或者不是这台机器，校准就不启用，也不挂`Colorspace`属性，HWC退回只报告`NATIVE`。
 
 ## sRGB和P3怎么切换
