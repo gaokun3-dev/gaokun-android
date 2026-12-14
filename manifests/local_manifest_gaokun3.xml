@@ -96,7 +96,7 @@
     repo sync之后运行vendor/gaokun3-patches/scripts/prepare-tree.sh（docs/BUILDING.zh-CN.md）。
   -->
   <project path="device/huawei/gaokun3" name="gaokun3-dev/android_device_huawei_gaokun3"
-           remote="github" revision="bd01be5e0e40fdf2db37d6d4868abe46162c67ca" />
+           remote="github" revision="7f975a83818a16f6606c889c85228a13d35fb0f9" />
   <!--
     vendor/gaokun3-patches —— AOSP与crDroid项目的补丁队列（patches/<目录>/）、准备源码树的
     scripts/prepare-tree.sh与下载构建输入的fetch-*.py。每次repo sync之后在源码树根目录运行
@@ -104,7 +104,7 @@
     revision钉在提交上。
   -->
   <project path="vendor/gaokun3-patches" name="gaokun3-dev/crdroid-patches"
-           remote="github" revision="07ae8011906fde31da485151db832c04b389d3e9" />
+           remote="github" revision="aebe2fb8e6960ff7ae2668039f515deb1b185062" />
   <!--
     vendor/huawei/gaokun3 —— 二进制文件（固件、传感器配置、Histen 引擎、麦克风阵列系数、降噪模型、人脸模型）。
     由 device/huawei/gaokun3/extract-files.py 按 proprietary-files.txt 生成，device.mk 继承其中的
@@ -114,12 +114,12 @@
            remote="github" revision="85c7e0236437d6ebe3089f355015c2c306601658" />
   <!--
     bootable/gk3boot —— 统一启动入口gk3boot。ROM从这里按源码编libgk3core（core/Android.bp，
-    boot_control HAL与gaokun3-bootimg-extract静态链接）；gk3boot.efi与fastboot.img取自同一版本的
-    release，由device/huawei/gaokun3/prebuilt-gk3boot/gk3boot.lock钉住。revision钉在该版本tag
+    boot_control HAL与gaokun3-bootimg-extract静态链接）；gk3boot-stage1.efi、gk3boot.efi与fastboot.img
+    取自同一版本的release，由device/huawei/gaokun3/prebuilt-gk3boot/gk3boot.lock钉住。revision钉在该版本tag
     所指的提交上，须与gk3boot.lock的commit相同（vendor/gaokun3-patches/scripts/fetch-gk3boot.py核对）。
   -->
   <project path="bootable/gk3boot" name="gaokun3-dev/gk3boot"
-           remote="github" revision="da4dc2d0871b658c5f041745a6aca77d6fd40f43" />
+           remote="github" revision="8b38ee8291a3c6b399f594d95f9414c6ba308b04" />
   <!--
     external/libcamera —— 换成gaokun3-dev/libcamera：上游libcamera加上qcom-ife管线与IPA、传感器参数与调校
     文件、Soong构建文件与生成好的generated/（AOSP自带的那份没有qcom-ife）。设备树的相机HAL依赖其中的
