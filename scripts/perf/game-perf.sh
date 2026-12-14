@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PERF-2：游戏性能采样器（只读）。在【宿主机】跑，走 adb；游戏要已经在前台跑着（要用户在场解锁、进固定场景）。
+# 游戏性能采样器（只读）。在【宿主机】跑，走 adb；游戏要已经在前台跑着（要用户在场解锁、进固定场景）。
 #
 #   SER=gaokun3 bash scripts/perf/game-perf.sh [-p 包名] [-t 总秒数] [-i 采样间隔秒] [-o 输出目录]
 #     -p  不给就取当前前台 Activity 的包名
@@ -24,14 +24,14 @@
 #   CPU         /sys/devices/system/cpu/cpufreq/policy{0,4}/stats/time_in_state（kHz、10 ms 为单位）的增量：
 #               平均频率 = Σf·Δt / ΣΔt，top% = 最高档的 Δt 占比。注意这是【频率驻留】，不是忙闲（idle 也算在当时的频率上）。
 #   GPU         /sys/class/devfreq/3d00000.gpu/trans_stat 每档最后一列 time(ms) 的增量，分母 = 各档 Δt 的合计
-#               （复核 PERF-2：本机 simple_ondemand 几乎只在 270 / 690 两档之间跳，所以要和 fps 一起看）。
+#               （本机 simple_ondemand 几乎只在 270 / 690 两档之间跳，所以要和 fps 一起看）。
 #               msm 没有导出 GPU 忙闲百分比，这里只有频率驻留。
 #   温度        /sys/class/thermal/thermal_zone*：cpu*-thermal 取最大、gpu-thermal、mem-thermal（°C）；内核带板载热敏电阻温区时
 #               （linux-patches:patches/dts/0031），另记 sys-therm1–4 的最大值（t_board）。降频主要由这四路触发，但各路的降频点不同；没有这些温区时该列为空。
 #   降频        /sys/class/thermal/cooling_device*/cur_state（cpufreq-cpu0 / cpufreq-cpu4 / devfreq-3d00000.gpu），>0 = 温控在压频。
 #   电池        gaokun-ec-battery 的 capacity 与 current_now（µA，原始值，符号以 EC 为准）。
 #
-# 帧率上限要先弄清（复核 PERF-2）：ro.surface_flinger.game_default_frame_rate_override=60 同时
+# 帧率上限要先弄清：ro.surface_flinger.game_default_frame_rate_override=60 同时
 # debug.graphics.game_default_frame_rate.disabled=true —— header.txt 里会记下这两个属性、当前刷新率与图层的 frameRate 投票，
 # 平均 fps 贴着 60 还是 120，要对照它们解读。
 #

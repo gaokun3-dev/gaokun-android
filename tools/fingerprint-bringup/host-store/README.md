@@ -1,12 +1,12 @@
 # 主机侧指纹模板存储（参考实现）
 
-对应设计决策 D19/D20（结论见[`docs/dev/fingerprint-driver-design.md`](../../../docs/dev/fingerprint-driver-design.md)第4节）。目标是把 TA 导出的
+结论见[`docs/dev/fingerprint-driver-design.md`](../../../docs/dev/fingerprint-driver-design.md)第4节。目标是把 TA 导出的
 不透明模板 blob 变成一个可校验、可原子写入、带几何/配置绑定的存储文件。
 
 这是主机侧库的参考实现（C11），用于离线测试和后续 client driver 复用；
 不包含 Android 存储策略本身（见“限制”）。
 
-## 原始 blob 校验（D19）
+## 原始 blob 校验
 
 `ft_tpl_validate()` 在调用 `FtIniAlgTplData_v1` 之前执行：
 
@@ -26,7 +26,7 @@ CRC16 参数：反射多项式 `0x8005`（实现常量 `0xA001`）、init 0、�
   校验长度，不能把短缓冲交给 TA。
 - **非零 load rc 是致命的**：CRC 失败返回 -3 时 TA 的库已经填充，identify 仍会
   命中。本库的校验通过后这种路径应不可达；若仍出现，关闭本次认证。
-- **几何不可从 blob 推断**：40×196 与 196×40 的 blob 头部逐字节相同（D20），
+- **几何不可从 blob 推断**：40×196 与 196×40 的 blob 头部逐字节相同，
   所以几何必须外带。
 
 ## 容器格式

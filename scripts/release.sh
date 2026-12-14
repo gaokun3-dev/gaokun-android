@@ -24,7 +24,7 @@
 #   R2_ENDPOINT=... R2_ACCESS_KEY_ID=... R2_SECRET_ACCESS_KEY=... \
 #   GK3_VERSION=<版本号> [GK3_ACCEPT_REPORT=<report.txt>] \
 #     scripts/release.sh [--dry-run] [--stage-only] [--no-build]
-#   （两个 GK3_* 变量见下面 REL-5 / REL-6 两段）
+#   （两个 GK3_* 变量见下面"版本属性"与"验收闸门"两段）
 #
 #   --dry-run     只构建与校验，不上传
 #   --stage-only  产物传到 staging/<ver>/ 而【不更新】ota/gaokun3.json。
@@ -37,7 +37,7 @@
 #                 （2026-08-21 亲自踩过：我在设备上验了 1787246871，
 #                   然后跑 release.sh 又构建了一次，staging 里成了 1787247612。）
 #
-#   ★ 构建出来默认就是【发布构建】（B1，2026-10-04）：adb 要授权、ro.debuggable=0、
+#   ★ 构建出来默认就是【发布构建】：adb 要授权、ro.debuggable=0、
 #     不开 TCP adb、镜像里没有开发者公钥。环境里 GAOKUN3_DEV_BUILD=1 才是开发构建
 #     （见 device/huawei/gaokun3/lineage_gaokun3.mk），它只能 --stage-only：
 #         GAOKUN3_DEV_BUILD=1 scripts/release.sh --dry-run --stage-only
@@ -47,7 +47,7 @@
 #                Linux 7.2.9 时代的树只对得上本仓切换到 linux-patches 之前的配方）
 #     GK3_REPO   本仓 checkout，默认本脚本所在的仓库（要它的 scripts/kernel-source.conf、patches/bakasu/ 与 kernel-*.sh）
 #
-#   ★ REL-5 版本属性（2026-10-05）：
+#   ★ 版本属性：
 #     GK3_VERSION  项目版本号（如 0.8.0-alpha）。device.mk 把它写成 vendor 属性
 #                  ro.vendor.gaokun3.version（PRODUCT_VENDOR_PROPERTIES；ro.vendor. 前缀在 vendor 允许
 #                  清单里，refs/lineage-sepolicy/build/soong/selinux_contexts.go:377）。
@@ -58,7 +58,7 @@
 #                  ⚠️ 环境变量能否传进 Kati 的产品配置【待构建机核实】—— 与 GAOKUN3_DEV_BUILD 是同一个问题
 #                  （见 docs/dev/release-checklist.md）。
 #
-#   ★ REL-6 / G11 验收闸门（2026-10-05）：正式发版前必须有【这个戳】的 A 档验收报告且全过。
+#   ★ 验收闸门：正式发版前必须有【这个戳】的 accept.sh 验收报告且全过。
 #     GK3_ACCEPT_REPORT  scripts/accept.sh 写的 report.txt 的路径。
 #                  ⚠️ 为什么要手动 scp：accept.sh 在【维护者的 Mac】上跑（它走 adb 连设备），报告写在那边的
 #                  out/accept/<戳>-<时间>/report.txt（accept.sh:49-51）；本脚本在【构建机】上跑。两台机器，
@@ -74,7 +74,7 @@
 #   ★ R2 滚动清理（2026-10-11）：上传完自动跑 scripts/r2-prune.py --go（--stage-only 只滚 staging）。
 #     正式版留当前 + 前两版、staging 留最新 2 组、installer 留最新 2 个，最新发布页引用的另外保留。GK3_R2_PRUNE=0 跳过。
 #
-#   ★ REL-13 同名覆盖闸门（2026-10-05）：正式上传前，builds/<zip> 与 install/<ver>/ 的三个载荷若在 R2 上
+#   ★ 同名覆盖闸门：正式上传前，builds/<zip> 与 install/<ver>/ 的三个载荷若在 R2 上
 #     已存在且字节不同（同一天的另一版已经发过 —— OTA 包名只含日期）就停下、一个都不传。
 #     GK3_R2_OVERWRITE=1 才照样覆盖（撤回坏包之类，对外可见，先想清楚）。用的是 scripts/r2-upload.py --check。
 
@@ -86,7 +86,7 @@ KTREE=${GK3_KTREE:-$HOME/gk3-kernel-74}
 
 BUCKET=${BUCKET:-gaokun-android}
 HOST=${HOST:-https://ota.072172.xyz}
-# ★ REL-13（2026-10-05）：默认改用本仓的 scripts/r2-upload.py（第 4 步前要用它新加的 --check）。
+# ★ 默认用本仓的 scripts/r2-upload.py（第 4 步前要用它新加的 --check）。
 #   原来默认是构建机上的 ~/r2-upload.py —— 一份不入库的拷贝，没有 --check：拿旧拷贝跑 --check 会把
 #   "--check" 当成桶名去 PUT，报错退出（不会误传，但会拦下发版）。要用别的拷贝就显式设 UPLOAD。
 UPLOAD=${UPLOAD:-$REPO/scripts/r2-upload.py}
@@ -107,7 +107,7 @@ ok()  { echo "✓ $*"; }
 if [ "$NO_BUILD" = 0 ] && [ "${GAOKUN3_DEV_BUILD:-}" = 1 ] && [ "$STAGE_ONLY" = 0 ]; then
     die "GAOKUN3_DEV_BUILD=1 是开发构建（adb 免授权 / TCP 5555 / 开发者公钥），只能 --stage-only"
 fi
-# REL-5：版本号要在构建时就进 vendor/build.prop —— 构建前拦，免得白等一次构建（第 2 步还会对产物再断言）
+# 版本号要在构建时就进 vendor/build.prop —— 构建前拦，免得白等一次构建（第 2 步还会对产物再断言）
 if [ "$NO_BUILD" = 0 ] && [ "$STAGE_ONLY" = 0 ] && [ -z "${GK3_VERSION:-}" ]; then
     die "没设 GK3_VERSION —— 它在构建时写进 ro.vendor.gaokun3.version；构建时和发版时要设同一个 GK3_VERSION"
 fi
@@ -234,7 +234,7 @@ PY
 
     # ---- ROM 侧：repo manifest -r（当前目录就是 ANDROID_BUILD_TOP）----
     local MAN="crdroid-manifest.xml was not generated; in the crDroid tree run: repo manifest -r -o crdroid-manifest.xml"
-    # 构建机上 repo 装在 ~/bin，非交互 ssh 的 PATH 里没有它（V2，2026-10-18 查明这就是以前"没跑成"的原因）
+    # 构建机上 repo 装在 ~/bin，非交互 ssh 的 PATH 里没有它（2026-10-18 查明这就是以前"没跑成"的原因）
     # 两处都找不到时替换结果为空、走下面的警告分支（不能让 set -e 在这里静默退出）
     local REPO_BIN; REPO_BIN=$(command -v repo 2>/dev/null || { [ -x "$HOME/bin/repo" ] && echo "$HOME/bin/repo"; } || true)
     if [ -n "$REPO_BIN" ] && "$REPO_BIN" manifest -r -o "$s/crdroid-manifest.xml" >/dev/null 2>&1; then
@@ -320,7 +320,7 @@ else
     #   属性文件（同文件 :127），日期是命令运行时才 `cat` 的（config.mk:874 BUILD_DATETIME_FROM_FILE）
     #   ⇒ 增量构建里 vendor 属性没变就不重生成，日期 / 指纹 / incremental 停在老构建
     #   （v0.7.0–v0.7.1 的 vendor 一直是 09-28 的 1790597477）。删掉输出逼它重跑。
-    #   （行号取自 refs/aosp-build，crDroid 16 的 build/make 待构建机核实；第 2 步有断言把关。）
+    #   （行号取自 AOSP 的 build/make，crDroid 16 的 build/make 待构建机核实；第 2 步有断言把关。）
     rm -f "$OUT/vendor/build.prop"
     m -j"$(nproc)" bacon superimage
 fi
@@ -386,8 +386,8 @@ PY
     ok "boot.img 的内核带指纹驱动（CONFIG_GAOKUN3_FPCMD=y）"
 fi
 
-# ★ 统一启动入口（2026-10-05，S9）：vendor 里那份 gk3boot.efi / version 必须就是设备树 prebuilt-gk3boot/ 里那份
-#   （设计稿 §4.11：sha256 清单随 vendor 下发，release.sh 断言一致）。device.mk 对它用 wildcard ——
+# ★ 统一启动入口：vendor 里那份 gk3boot.efi / version 必须就是设备树 prebuilt-gk3boot/ 里那份
+#   （sha256 清单随 vendor 下发，release.sh 断言一致）。device.mk 对它用 wildcard ——
 #   prebuilt 在而 vendor 里没有 / 不同，说明 out/ 是另一次构建或增量构建没重拷，发出去的入口不是验过的那个。
 #   prebuilt 不在时只报 vendor 里有没有（发不带入口的版本是允许的，属性缺省 off 也不会部署）。
 GKP=device/huawei/gaokun3/prebuilt-gk3boot
@@ -417,18 +417,18 @@ else
     echo "· 这一版 vendor 不带统一启动入口（prebuilt-gk3boot 不在）"
 fi
 
-# ★ TODO S1（2026-09-24）：发给用户的版本，待机默认必须是开的。开发期（2026-09-18～09-24）
+# ★ 发给用户的版本，待机默认必须是开的。开发期（2026-09-18～09-24）
 #   这个默认值是 0；而 v0.6.2 的用户多半从没设过这个属性 ⇒ 发出默认 0 的版本，所有人 OTA 后
 #   都会失去 s2idle。--stage-only（只给自己验）不拦。
 AS=$(sed -n 's/^persist\.vendor\.gaokun3\.allow_suspend=//p' "$OUT/vendor/build.prop" | tail -1)
 if [ "$STAGE_ONLY" = 1 ]; then
     echo "· 待机默认 allow_suspend=${AS:-<无>}（--stage-only 不拦）"
 else
-    [ "$AS" = 1 ] || die "vendor/build.prop 里 persist.vendor.gaokun3.allow_suspend=${AS:-<无>} —— 发版必须是 1（TODO S1）"
+    [ "$AS" = 1 ] || die "vendor/build.prop 里 persist.vendor.gaokun3.allow_suspend=${AS:-<无>} —— 发版必须是 1"
     ok "待机默认开（persist.vendor.gaokun3.allow_suspend=1）"
 fi
 
-# ★ B1（2026-10-04）：发给用户的版本不能带开发期的 adb 便利。v0.7.1 及以前的公开镜像全带着：
+# ★ 发给用户的版本不能带开发期的 adb 便利。v0.7.1 及以前的公开镜像全带着：
 #   ro.adb.secure=0 + ro.debuggable=1 + persist.adb.tcp.port=5555（所有网卡、含热点口）
 #   + 维护者的 adb 公钥 ⇒ 同一网段的任何人 adb connect 进来不弹授权框，再 adb root 就是 root。
 #   开关在 lineage_gaokun3.mk（GAOKUN3_DEV_BUILD）。判据只看产物，--no-build 也能查：
@@ -481,9 +481,9 @@ elif [ "$STAGE_ONLY" = 1 ]; then
     echo "· 这是开发构建（--stage-only 不拦）："; echo "$ADB_BAD" | sed 's/^/    /'
 else
     echo "$ADB_BAD" | sed 's/^/    /' >&2
-    die "产物带着开发期的 adb 便利（见上）—— 发版必须是发布构建（不设 GAOKUN3_DEV_BUILD，B1）"
+    die "产物带着开发期的 adb 便利（见上）—— 发版必须是发布构建（不设 GAOKUN3_DEV_BUILD）"
 fi
-# ★ OTA-11（2026-10-04）：每个分区 build.prop 的构建日期都必须等于 system 的。
+# ★ 每个分区 build.prop 的构建日期都必须等于 system 的。
 #   v0.7.0–v0.7.1 的 vendor 停在 09-28（成因见第 1 步的 rm），指纹与 incremental 也随之对不上 ——
 #   缺陷报告里同一台机器报出两个版本。用 --no-build 发的是别处构建的 out/，第 1 步那条 rm
 #   未必跑过，所以这里兜底。odm 在没有独立分区时落在 vendor/odm 下，两处都认。
@@ -506,7 +506,7 @@ vendor_dlkm vendor_dlkm/etc/build.prop
 EOF
 [ "$PD_BAD" = 1 ] || ok "各分区的构建日期与 system 一致（${UTC}）"
 
-# ★ REL-5（2026-10-05）：项目版本号 ro.vendor.gaokun3.version 必须就是这次要发的 GK3_VERSION。
+# ★ 项目版本号 ro.vendor.gaokun3.version 必须就是这次要发的 GK3_VERSION。
 #   --no-build 发的是之前构建的 out/，构建当时必须已经设了同一个值 —— 发版时设的这个只用来核对。
 #   用 -F（固定串）：版本号里的 "." 不能当正则。
 GV=$(sed -n 's/^ro\.vendor\.gaokun3\.version=//p' "$OUT/vendor/build.prop" | tail -1)
@@ -524,7 +524,7 @@ else
     die "没设 GK3_VERSION（产物里是 ${GV:-<无>}）—— 构建时和发版时要设同一个 GK3_VERSION"
 fi
 
-# ★ REL-6 / G11（2026-10-05）：正式发版前必须有这个戳的 A 档验收报告且全过（判据与来由见头注释）。
+# ★ 正式发版前必须有这个戳的 accept.sh 验收报告且全过（判据与来由见头注释）。
 #   accept.sh 在维护者的 Mac 上跑、报告要 scp 过来（GK3_ACCEPT_REPORT）；没设就在 $REPO/out/accept/ 下找。
 ACC=${GK3_ACCEPT_REPORT:-}
 if [ -z "$ACC" ]; then
@@ -556,9 +556,9 @@ if [ ${#ACC_BAD[@]} = 0 ]; then
 else
     printf '    %s\n' "${ACC_BAD[@]}" >&2
     if [ "$DRY" = 1 ] || [ "$STAGE_ONLY" = 1 ]; then
-        echo "⚠️ 验收报告不过关（见上）—— --dry-run / --stage-only 不拦，正式发版时这里会停（REL-6）" >&2
+        echo "⚠️ 验收报告不过关（见上）—— --dry-run / --stage-only 不拦，正式发版时这里会停" >&2
     else
-        die "这个戳（${UTC}）没有过关的 A 档验收报告（见上）—— 发版前先装机跑 scripts/accept.sh（REL-6 / G11）"
+        die "这个戳（${UTC}）没有过关的验收报告（见上）—— 发版前先装机跑 scripts/accept.sh"
     fi
 fi
 
@@ -572,10 +572,10 @@ zstd -T0 -19 --long -f "$OUT/super.img" -o "$S/super.img.zst"
 gen_kernel_sources "$S"
 ls -la "$S"
 
-# ═══ REL-4：发版说明 / 安装指南放到 R2 同域名下 ═══
+# ═══ 发版说明 / 安装指南放到 R2 同域名下 ═══
 # 系统更新（Updater）里的「更新日志」「下载」两个链接指向 $HOST/relnotes/latest.md，「无法更新（版本不受支持）」
 # 的说明链接指向 $HOST/relnotes/INSTALL.md（device/huawei/gaokun3/overlay/packages/apps/Updater/…/strings.xml）——
-# 原来都指向 GitHub，国内多半打不开（TODO B12 / v1.0-plan REL-4）。这里每版正式发布时把它们传上去。
+# 原来都指向 GitHub，国内多半打不开。这里每版正式发布时把它们传上去。
 #   docs/relnotes/v<GK3_VERSION>.md 必须有（正式发版拦；--dry-run / --stage-only 只警告 —— 候选版构建时说明多半还没写完）；
 #   有 v<GK3_VERSION>.zh-CN.md 就一起传，并且 latest.md 用中文版（主要用户在国内）；INSTALL 同理（有 INSTALL.zh-CN.md 就用它）。
 #   Content-Type 用 text/plain; charset=utf-8：Markdown 原文在手机浏览器里直接可读、中文不乱码；不额外依赖 Markdown 转换器。
@@ -585,14 +585,14 @@ INSTALL_DOC=$REPO/docs/INSTALL.md
 [ -f "$REPO/docs/INSTALL.zh-CN.md" ] && INSTALL_DOC=$REPO/docs/INSTALL.zh-CN.md
 if [ -z "${GK3_VERSION:-}" ] || [ ! -f "$RN_EN" ]; then
     if [ "$DRY" = 1 ] || [ "$STAGE_ONLY" = 1 ]; then
-        echo "⚠️ 没有发版说明 ${RN_EN}（--dry-run / --stage-only 不拦；正式发版时这里会停，REL-4）" >&2
+        echo "⚠️ 没有发版说明 ${RN_EN}（--dry-run / --stage-only 不拦；正式发版时这里会停）" >&2
     else
-        die "没有发版说明 $RN_EN —— Updater 的「更新日志」链接（$HOST/relnotes/latest.md）要它（REL-4）"
+        die "没有发版说明 $RN_EN —— Updater 的「更新日志」链接（$HOST/relnotes/latest.md）要它"
     fi
 else
     ok "发版说明 ${RN_EN#$REPO/}$( [ -f "$RN_ZH" ] && echo "（另有中文版 ${RN_ZH#$REPO/}，latest.md 用它）")"
 fi
-[ -f "$INSTALL_DOC" ] || die "没有 $INSTALL_DOC（Updater 的 blocked_update_info_url 指向它的 R2 副本，REL-4）"
+[ -f "$INSTALL_DOC" ] || die "没有 $INSTALL_DOC（Updater 的 blocked_update_info_url 指向它的 R2 副本）"
 DOC_CT="text/plain; charset=utf-8"
 
 # GPL 附件的 Content-Type（r2-upload.py 的第 4 个参数）
@@ -607,7 +607,7 @@ for v in R2_ENDPOINT R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY; do
     [ -n "${!v:-}" ] || die "环境变量 $v 未设置（凭据只从环境变量读）"
 done
 
-# ★ R2 滚动清理（2026-10-11 用户定）：正式版留 OTA 清单指向的当前版 + 前两版；staging 留最新 2 组；
+# ★ R2 滚动清理：正式版留 OTA 清单指向的当前版 + 前两版；staging 留最新 2 组；
 #   installer 留最新 2 个；另外都保留最新正式 release / 最新 pre-release 的 GitHub 发布页链接到的分组。
 #   规则与失败即停的条件见 scripts/r2-prune.py 头注释。它删的是对外可见的下载链接，撤不回 ——
 #   这一版只想传、不想删：GK3_R2_PRUNE=0。清理失败只告警：产物与清单已经传完，发版本身是成功的。
@@ -639,7 +639,7 @@ if [ "$STAGE_ONLY" = 1 ]; then
     exit 0
 fi
 
-# ═══ REL-13：同名对象不许悄悄换内容 ═══
+# ═══ 同名对象不许悄悄换内容 ═══
 # OTA 包名只含日期（crDroidAndroid-16.0-<日期>-gaokun3-….zip），VER 就是它去掉 .zip。同一天出两个版本，
 # builds/<zip> 与 install/$VER/* 的键完全相同 —— 后传的会悄悄盖掉先发的，已经贴出去的链接（发版说明 /
 # GitHub 发布页里的 R2 链接）就换了内容。所以：这几个键在 R2 上已存在、且字节与本地不同 ⇒ 一个都不传、停下。
@@ -647,7 +647,7 @@ fi
 #   ota/gaokun3.json 本来就是每版覆盖的，不查；staging/ 按约定可以覆盖（--stage-only 在上面已经 exit），也不查。
 #   GPL 附件（kernel-source.txt 等）每次 --no-build 重跑会重新生成，内容可能带时间，不查 —— 载荷一致就说明是同一版。
 #   ⚠️ 真要替换已发布的同名对象（例如撤回一版坏包）：GK3_R2_OVERWRITE=1 —— 这是对外可见的改动，先想清楚。
-echo "═══ 4a. 上传前核对：已有的同名载荷必须字节相同（REL-13）═══"
+echo "═══ 4a. 上传前核对：已有的同名载荷必须字节相同 ═══"
 R2_CONFLICT=()
 r2_check() {   # $1=本地文件 $2=键
     local rc=0
@@ -661,9 +661,9 @@ done
 if [ ${#R2_CONFLICT[@]} != 0 ]; then
     printf '    %s\n' "${R2_CONFLICT[@]}" >&2
     if [ "${GK3_R2_OVERWRITE:-}" = 1 ]; then
-        echo "⚠️ GK3_R2_OVERWRITE=1：照样覆盖上面这些已发布的对象（REL-13）" >&2
+        echo "⚠️ GK3_R2_OVERWRITE=1：照样覆盖上面这些已发布的对象" >&2
     else
-        die "R2 上已有同名、但内容不同的载荷（见上）—— 多半是同一天的另一版已经发过。别覆盖已发布的链接；确要覆盖设 GK3_R2_OVERWRITE=1（REL-13）"
+        die "R2 上已有同名、但内容不同的载荷（见上）—— 多半是同一天的另一版已经发过。别覆盖已发布的链接；确要覆盖设 GK3_R2_OVERWRITE=1"
     fi
 fi
 ok "R2 同名对象核对通过"
@@ -674,12 +674,12 @@ python3 "$UPLOAD" "$BUCKET" "$S/install-artifacts.sha256" "install/$VER/install-
 for f in boot.img super.img.zst; do
     python3 "$UPLOAD" "$BUCKET" "$S/$f" "install/$VER/$f" application/octet-stream
 done
-for f in ${GPL_FILES[@]+"${GPL_FILES[@]}"}; do       # 对应源码清单（REL-7）—— 也是 GitHub release 的附件
+for f in ${GPL_FILES[@]+"${GPL_FILES[@]}"}; do       # 对应源码清单 —— 也是 GitHub release 的附件
     python3 "$UPLOAD" "$BUCKET" "$S/$f" "install/$VER/$f" "$(gpl_ctype "$f")"
 done
 ok "产物已就位"
 
-# REL-4：发版说明与安装指南（Updater 里的链接指向这几个键；比清单先传，用户一看到更新就点得开）
+# 发版说明与安装指南（Updater 里的链接指向这几个键；比清单先传，用户一看到更新就点得开）
 python3 "$UPLOAD" "$BUCKET" "$RN_EN" "relnotes/v$GK3_VERSION.md" "$DOC_CT"
 RN_LATEST=$RN_EN
 if [ -f "$RN_ZH" ]; then
@@ -691,7 +691,7 @@ python3 "$UPLOAD" "$BUCKET" "$INSTALL_DOC" "relnotes/INSTALL.md" "$DOC_CT"
 ok "发版说明已就位：$HOST/relnotes/latest.md（= ${RN_LATEST#$REPO/}）"
 
 # 清单最后传，且 download 指向刚上传的那个 zip
-# ★ GK3_OS_SDK_LEVEL（2026-10-30，SEC-1 让 A16 用户直接升 A17）：覆盖清单的 os_sdk_level。
+# ★ GK3_OS_SDK_LEVEL（2026-10-30，让 A16 用户直接升 A17）：覆盖清单的 os_sdk_level。
 #   Updater 遇到 os_sdk_level > 本机 SDK_INT 且没设 crdroid.updater.allow_major_upgrades 就判 VERSION_UNSUPPORTED
 #   （packages/apps/Updater InstallUtils.kt:30-31）；写成 36 后 A16（36）照常能装。代价：SDK 37 的机器把它当成
 #   "更旧的 Android" 滤掉（UpdatesRepository.kt:131）—— 只有 A16 用户还要从这份清单升级时才设。
@@ -711,7 +711,7 @@ python3 "$UPLOAD" "$BUCKET" "$S/gaokun3.json" "ota/gaokun3.json" application/jso
 ok "清单已发布 —— 设备端「系统更新」现在能看到 $VER"
 r2_prune                                          # 必须在清单之后：它按清单认"当前版"
 
-# INST-5：本版全部 R2 链接，贴进发版说明 Files 表的 R2 列（docs/relnotes/TEMPLATE.md）。
+# 本版全部 R2 链接，贴进发版说明 Files 表的 R2 列（docs/relnotes/TEMPLATE.md）。
 #   与上面的上传路径一一对应：OTA 包在 builds/，其余在 install/$VER/。
 R2_LINKS="  $HOST/builds/$(basename "$ZIP")"
 R2_LINKS+=$'\n'"  $HOST/relnotes/v$GK3_VERSION.md（发版说明本身；Updater 的「更新日志」打开的是 $HOST/relnotes/latest.md）"
@@ -728,7 +728,7 @@ $R2_LINKS
   * 用【设备】而不是构建机去验一次抓取（沙箱会挡出站 HTTP，那边的结论不可信）：
       curl -sI $HOST/ota/gaokun3.json | head -3      # 必须 200，不能是 3xx
   * GitHub Release 另发（gh release create），把 install/$VER/ 那几个文件带上 ——
-    ★ 包括内核的对应源码清单：${GPL_FILES[*]:-<没生成>}（GPL-2.0 §3，REL-7），发版说明的 Files 一节要链到 kernel-source.txt。
+    ★ 包括内核的对应源码清单：${GPL_FILES[*]:-<没生成>}（GPL-2.0 §3），发版说明的 Files 一节要链到 kernel-source.txt。
     ⚠️ 两个 2026-09-14 踩过的坑：① gh 要在仓库目录里跑、或加 -R vahiru/gaokun-android，
        在别的目录里它报 "not a git repository" 就什么都没传；② 别写 gh ... | tail -1 ——
        管道的退出码是 tail 的，上传失败照样印"uploaded"（与 az/make 那两次是同一个坑）。

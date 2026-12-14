@@ -15,7 +15,7 @@
 #   bash scripts/game-mode.sh -s <serial> …  # 多设备时指定
 #
 # 做什么：
-#   1. SEC-5 一致性：全部 ro.*.build.fingerprint 尾部 :userdebug/ → :user/，
+#   1. 构建类型一致性：全部 ro.*.build.fingerprint 尾部 :userdebug/ → :user/，
 #      与 ro.build.type=user 对齐（SystemPropertiesDetector 对指纹含 "userdebug"
 #      报 warning，对指纹尾部与 Build.TYPE 漂移再报一条；Bootloader 也查同一漂移）。
 #      ⚠️ Build.FINGERPRINT 常量运行时改不掉（zygote 预加载）；ROM 级对齐见

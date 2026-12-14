@@ -86,7 +86,7 @@ save_setting() { # save_setting <namespace> <key>
 do_identity() {
   mkdir -p "$STATE"
   for p in $FP_PROPS $CRDROID_PROPS; do save_orig "$p"; done
-  # SEC-5：指纹尾部 :userdebug/ → :user/（与 ro.build.type=user 对齐）
+  # 指纹尾部 :userdebug/ → :user/（与 ro.build.type=user 对齐）
   for p in $FP_PROPS; do
     cur=$(getprop "$p")
     [ -n "$cur" ] || continue
@@ -198,7 +198,7 @@ while [ $i -lt 90 ]; do
   i=$((i+1))
 done
 
-# settings put 重试 + 读回校验（settings 在 provider 未就绪时返回 0 但不落盘）
+# settings put 重试 + 读回校验（settings 在 provider 未就绪时返回 0 但并未写入）
 restore_setting() {
   key=$1; want=$2
   j=0
@@ -245,7 +245,7 @@ IDENTITY_BOOT=/data/adb/service.d/gk3-game-identity.sh
 install_identity_boot() {
   cat > "$IDENTITY_BOOT" <<'EOF'
 #!/system/bin/sh
-# gk3 身份归一（开机）：SEC-5 指纹尾部 userdebug→user；删 ro.crdroid.version。
+# gk3 身份归一（开机）：指纹尾部 userdebug→user；删 ro.crdroid.version。
 # 由 scripts/game-mode.sh install 安装 / uninstall 卸载。只动这两个判据点，
 # 别扩大范围（ro.crdroid.device 是 find-device.sh 的身份判据）。
 RP=/data/adb/ksu/bin/resetprop

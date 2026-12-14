@@ -4,7 +4,7 @@
 #   GK3BOOT=<gk3boot 仓库> bash scripts/misc-dump.sh            # 解码
 #   GK3BOOT=<gk3boot 仓库> bash scripts/misc-dump.sh --raw F    # 另存原始 64 KiB 到 F（做基线、事后比对）
 #
-# 统一启动入口设计稿 §4.15（S11）。gk3-misc 不进 ROM，是 gk3boot 仓库 misc/ 的主机工具，第一次用时从 GK3BOOT 指向的
+# gk3-misc 不进 ROM，是 gk3boot 仓库 misc/ 的主机工具，第一次用时从 GK3BOOT 指向的
 # gk3boot 仓库检出自动编（GK3BOOT=<gk3boot 仓库> bash scripts/misc-dump.sh）。
 # 需要设备侧 root（发布构建经 KSU 的 adb shell 即 root）。
 set -uo pipefail

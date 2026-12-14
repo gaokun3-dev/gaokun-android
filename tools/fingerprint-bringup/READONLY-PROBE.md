@@ -1,7 +1,7 @@
 # 固定只读指纹通信探针
 
 `qcom_qseecom_fpread.c` 是已编译并完成首轮上机的独立探针，不替换现有
-`fpcmd`/`fptest`。目的只到 M2：证明可信应用执行了 `0x8031` 并返回状态。
+`fpcmd`/`fptest`。目的只到证明可信应用执行了 `0x8031` 并返回状态。
 它不探测 SPI、不采集指纹、不录入、不写模板，也不是 Android 指纹 HAL。
 
 2026-10-30 检查到当前真机是 `6.6.30-android15-8-g0a4d3c12b3 #20`，
@@ -37,7 +37,7 @@ LOAD 返回5、LOOKUP `fingerprint` 返回 `-ENOENT`、SHUTDOWN(5) 成功。
 真正注册名仍未知，不能宣称 LOOKUP 已修好；其他错误和 id 不一致一律停止。
 根据本地逆向导出的 `sub_ADFC`（`rev/out/`，`.gitignore`忽略未入库），`0x8031` 写响应偏移 12 的四字节状态，完成时写
 请求 word0=`0x5aa5`、word2=0。探针检查 ACK，记录状态原值；仅响应全零不算通过。
-状态非零也不能被解释为传感器已初始化。M2 通过还需要人工核对日志、退出码、
+状态非零也不能被解释为传感器已初始化。判定通过还需要人工核对日志、退出码、
 实际 ACK 和卸载成功，不能仅搜索 `transport returned`。
 
 所有内存提前分配；固件所在子区按物理地址 4MiB 对齐，完整区间及 I/O 缓冲均检查
@@ -58,4 +58,4 @@ LOAD 前失败可释放全部资源。开始 LOAD 前持有模块引用；此后
 
 ## 实测更新
 
-第二轮已完成真实SEND：0x8031返回有效ACK 0x5aa5与状态0，SHUTDOWN成功、模块正常卸载。仅证明M2通信；SPI/录入/认证未验证。详细证据见 `docs/dev/fingerprint-machine-check-2026-10-30.md`。
+第二轮已完成真实SEND：0x8031返回有效ACK 0x5aa5与状态0，SHUTDOWN成功、模块正常卸载。仅证明可信应用只读通信；SPI/录入/认证未验证。详细证据见 `docs/dev/fingerprint-machine-check-2026-10-30.md`。

@@ -7,7 +7,7 @@
 凭据同 r2-upload.py（R2_ENDPOINT / R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY，只从环境变量读）。
 release.sh 在发版末尾自动跑它（正式发版：全部三类；--stage-only：只滚 staging）。
 
-保留规则（用户 2026-10-11 定）：
+保留规则：
   official   一个"版本"= builds/<名>.zip（连同 .zip.sha256sum）+ install/<名>/。
              ★ OTA 清单 ota/gaokun3.json 指向的那一版（= Updater 与图形安装器联网安装取的那一版，
                Windows 安装器的 installer 仓库 installer/windows/lib/backend/net.dart）永远保留，另留按日期排在它前面的 --keep-official 版（默认 2）。

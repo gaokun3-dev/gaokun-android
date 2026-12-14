@@ -3,7 +3,7 @@
  *
  * The TA exports one opaque blob per finger (tplType 121).  The blob carries
  * its own magic, a header-derived CRC16 tail, and no geometry/config fields
- * (D19/D20; summarised in docs/dev/fingerprint-driver-design.md, section 4).  This module is the host
+ * (summarised in docs/dev/fingerprint-driver-design.md, section 4).  This module is the host
  * contract:
  *
  *   - validate magic / layout / CRC before ever calling FtIniAlgTplData_v1;
@@ -13,7 +13,7 @@
  *
  * The CRC is corruption detection only.  Confidentiality and tamper resistance
  * stay the job of the storage layer (file permissions, encryption, rollback
- * protection); see D19.
+ * protection).
  */
 #ifndef FT_TPL_STORE_H
 #define FT_TPL_STORE_H
