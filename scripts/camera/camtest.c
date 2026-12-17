@@ -16,8 +16,9 @@
 #include <linux/v4l2-subdev.h>
 
 /* 总线码 -> RDI 上对应的 V4L2 像素格式。
- * ★ 出处不是记忆：drivers/media/platform/qcom/camss/camss-vfe.c:59/96/145
- *   那张表原文就是 { MEDIA_BUS_FMT_SGBRG10_1X10, 10, V4L2_PIX_FMT_SGBRG10P, ... }。
+ * ★ 出处不是记忆：drivers/media/platform/qcom/camss/camss-vfe.c 的
+ *   formats_rdi_8x16 / formats_rdi_8x96 / formats_rdi_845，
+ *   表里原文就是 { MEDIA_BUS_FMT_SGBRG10_1X10, 10, V4L2_PIX_FMT_SGBRG10P, ... }。
  * ⚠️ RDI 是【裸转储】，不做去拜耳也不做色彩转换 —— video 节点的像素格式
  *   必须与传感器的总线码同族，否则 STREAMON 直接 EPIPE（媒体流水线校验不过），
  *   而错误信息完全不提"格式不匹配"。 */
@@ -183,7 +184,7 @@ int main(int argc, char **argv) {
     /* ★ --noqbuf：REQBUFS/QUERYBUF/mmap 都做，但【不 QBUF】。
        camss 没有设 min_queued_buffers（camss-video.c 里搜不到），vb2 默认 0，
        所以 STREAMON 照样会走 start_streaming → 沿链 s_stream(1)
-       （camss-video.c:252-287）；但 VFE 手里一个缓冲地址都没有
+       （camss-video.c 的 video_start_streaming()）；但 VFE 手里一个缓冲地址都没有
        ⇒ 这是目前能造出来的、最接近"零 DMA"的一格。
        配合 --stop 4 用，回答 #103 留下的那个问题：
        毒化电源域的到底是"DMA 被启动过"，还是 s_stream 的开关序列本身。 */

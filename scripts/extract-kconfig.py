@@ -9,7 +9,7 @@
 # （"MZ" + @4 "zimg"，@8/@12 载荷偏移与长度，@24 压缩算法名）、未压缩的 arm64 Image（@56 "ARMd"）。
 # 配置在 Image 里以 "IKCFG_ST" 开头、gzip 压缩。
 #
-# ★ 为什么有它：2026-09-25 要核对"这个内核能不能跑 Debian 的 systemd"（Stage 7 M0.5），
+# ★ 为什么有它：2026-09-25 要核对"这个内核能不能跑 Debian 的 systemd"，
 #   原计划要读设备上的 /proc/config.gz，而设备不在身边。发版内核就在仓库旁边。
 import gzip, struct, sys, zlib
 

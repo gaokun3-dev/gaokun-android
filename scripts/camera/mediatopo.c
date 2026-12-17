@@ -1,5 +1,5 @@
 // gaokun3 media-controller 拓扑转储（media-ctl -p 的最小替代）
-// ⚠️ 结构体一律来自内核树的 <linux/media.h>，不手抄偏移（M13 的教训）。
+// ⚠️ 结构体一律来自内核树的 <linux/media.h>，不手抄偏移。
 #define _GNU_SOURCE
 #include <stdio.h>
 #include <stdlib.h>

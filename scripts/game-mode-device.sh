@@ -9,7 +9,8 @@
 #     ro.* 删掉只影响内存属性区，重启自还原；persist.* 是真持久，靠状态文件还原。
 #   * on 的最后一步是【延迟关 adb】—— 立即关会把正在执行的 shell 一起杀掉。
 #     定时器、安全网必须先布好。开关 adb 只改 adb_enabled：AdbService 据此起停 adbd，
-#     UsbDeviceManager（patches/kernel/ec-usb/0011 补上 android_usb 类以后才有）把 adb 加进或移出 USB 功能，
+#     UsbDeviceManager（linux-patches:flavors/android/patches/ec-usb/0015 补上 android_usb 类以后才有）
+#     把 adb 加进或移出 USB 功能，
 #     并维护 persist.sys.usb.config。sys.usb.config / persist.sys.usb.config 归框架管，
 #     脚本不直接写、也不直接 stop / start adbd，否则框架记录的状态和 gadget 实际对不上（#41 评审）。
 #     关 adb 会立刻断开本会话。
@@ -41,7 +42,7 @@ CRDROID_PROPS="ro.crdroid.version"
 # 代价：带 MATCH_UNINSTALLED_PACKAGES 查询的检测器仍能看到它。卸前把 APK 备份到 $DIR/apk/，
 # 任何一个备份失败就不卸（否则装不回来）。unhide 先 install-existing，不行再从备份装。
 # ⓘ 这两个包都是只装给 user 0 的第三方应用：uninstall --user 0 时"其他用户都没装" ⇒ 整包删除（APK 删掉、-k 只留数据，
-#   crDroid frameworks/base …/pm/DeletePackageHelper.java:494-504），install-existing 必然 INSTALL_FAILED_INVALID_URI
+#   crDroid frameworks/base …/pm/DeletePackageHelper.java 的 executeDeletePackageLIF()），install-existing 必然 INSTALL_FAILED_INVALID_URI
 #   （InstallPackageHelper.java installExistingPackageAsUser 里 pkgSetting.getPkg() == null）⇒ 实际总是走备份。
 #   留着 install-existing 是给多用户 / 系统应用的情况。
 HIDE_PKGS="com.resukisu.resukisu bin.mt.termex"
@@ -54,7 +55,7 @@ HIDE_PATHS="/sdcard/MT2"
 # 与 ro.bootimage.build.fingerprint 本机为空，列上无害。
 # ⚠️ Build.FINGERPRINT（android.os.Build 常量）在 zygote 预加载时定死，运行时改不了；
 #    运行时改属性反而会制造 property↔constant 漂移。ROM 级对齐在
-#    patches/android/build-make/0001（config.mk 的 fingerprint 变体段 → user），
+#    crdroid-patches:patches/build-make/0001（config.mk 的 fingerprint 变体段 → user），
 #    下次 ROM 构建后这里的 sed 就是无操作（尾部本来就是 :user/）。
 FP_PROPS="ro.build.fingerprint ro.product.build.fingerprint ro.system.build.fingerprint ro.vendor.build.fingerprint ro.product.system.build.fingerprint ro.product.vendor.build.fingerprint ro.bootimage.build.fingerprint"
 
@@ -85,7 +86,7 @@ save_setting() { # save_setting <namespace> <key>
 do_identity() {
   mkdir -p "$STATE"
   for p in $FP_PROPS $CRDROID_PROPS; do save_orig "$p"; done
-  # SEC-5：指纹尾部 :userdebug/ → :user/（与 ro.build.type=user 对齐）
+  # 指纹尾部 :userdebug/ → :user/（与 ro.build.type=user 对齐）
   for p in $FP_PROPS; do
     cur=$(getprop "$p")
     [ -n "$cur" ] || continue
@@ -197,7 +198,7 @@ while [ $i -lt 90 ]; do
   i=$((i+1))
 done
 
-# settings put 重试 + 读回校验（settings 在 provider 未就绪时返回 0 但不落盘）
+# settings put 重试 + 读回校验（settings 在 provider 未就绪时返回 0 但并未写入）
 restore_setting() {
   key=$1; want=$2
   j=0
@@ -244,7 +245,7 @@ IDENTITY_BOOT=/data/adb/service.d/gk3-game-identity.sh
 install_identity_boot() {
   cat > "$IDENTITY_BOOT" <<'EOF'
 #!/system/bin/sh
-# gk3 身份归一（开机）：SEC-5 指纹尾部 userdebug→user；删 ro.crdroid.version。
+# gk3 身份归一（开机）：指纹尾部 userdebug→user；删 ro.crdroid.version。
 # 由 scripts/game-mode.sh install 安装 / uninstall 卸载。只动这两个判据点，
 # 别扩大范围（ro.crdroid.device 是 find-device.sh 的身份判据）。
 RP=/data/adb/ksu/bin/resetprop

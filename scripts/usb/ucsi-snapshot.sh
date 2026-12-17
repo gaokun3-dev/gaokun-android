@@ -7,10 +7,10 @@
 # 判据：EC 的 partner_type（1=DFP 对方是主机，2=UFP 对方是设备）要和
 #       UDC state（configured = 真有主机在另一端）对得上。
 #
-# 字段位置（v7.2-rc2 drivers/usb/typec/ucsi/ucsi.h:353-366）：
+# 字段位置（drivers/usb/typec/ucsi/ucsi.h 的 UCSI_CONSTAT_CONNECTED / UCSI_CONSTAT_PWR_DIR / UCSI_CONSTAT_PARTNER_TYPE）：
 #   CONNECTED bit19 · PWR_DIR bit20（0=我方是受电方）· PARTNER_TYPE bits29-31
-# 命令格式：GET_CONNECTOR_STATUS=0x12，连接器号在 bit16 起（ucsi.h:133,146）；
-#   debugfs 放行这条命令（debugfs.c:54）。只读查询，不改任何状态。
+# 命令格式：GET_CONNECTOR_STATUS=0x12，连接器号在 bit16 起（ucsi.h 的 UCSI_GET_CONNECTOR_STATUS、UCSI_CONNECTOR_NUMBER）；
+#   debugfs 放行这条命令（debugfs.c 的 ucsi_cmd()）。只读查询，不改任何状态。
 #
 # 2026-09-23 第一个数据点（port1 插着能枚举我们的主机、PD 充电）：
 #   dword0=0x400b4000 connected=1 pwr_dir=0 partner_type=2  ← 实际对方是主机，应为 1

@@ -60,7 +60,7 @@ summarize() {
         printf "挂起：success %s → %s（%+d 次），fail %s → %s\n", kv(f, "ss_ok"), kv(l, "ss_ok"), kv(l, "ss_ok") - kv(f, "ss_ok"), kv(f, "ss_fail"), kv(l, "ss_fail")
         split("aosd cxsd ddr slpi adsp cdsp", qs, " ")
         # 时长比次数要紧：ADSP 25.7 小时只进过 3 次、共 5 秒（2026-10-09）。占比的分母是墙上时间（含挂起）。
-        # 正处在睡眠中的那一段是实时计入累计时长的（qcom_stats.c:105-106 打印时补上，
+        # 正处在睡眠中的那一段是实时计入累计时长的（qcom_stats.c 的 qcom_print_stats() 打印时补上，
         # v7.2-rc2；10-09 实测 SLPI 次数不变、47 秒里时长 +47.0 秒）。
         printf "qcom_stats 增量（次数 / 睡眠秒数 / 占整段时间）：\n"
         for (i = 1; i <= 6; i++) {

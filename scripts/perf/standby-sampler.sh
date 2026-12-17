@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# B7 / PERF-3 / PERF-4：待机与长稳采样器（【设备侧】，只读系统状态，只往自己的目录追加日志）。
+# 待机与长稳采样器（【设备侧】，只读系统状态，只往自己的目录追加日志）。
 # 宿主机上用 scripts/perf/standby.sh 启停与取回，一般不直接跑这个文件。
 #
 #   sh standby-sampler.sh once            # 打一行到 stdout，不写任何文件（验采样本身）
@@ -7,7 +7,7 @@
 #
 # 每行一条记录，空格分隔的 key=value（值里没有空格）。每行都带：时间、suspend_stats、电池（charge_now 等）、
 # qcom_stats 各项、boot reason 与 persist.sys.boot.reason.history（用它区分断电和正常重启，
-# 不要只看有没有 SHUTDOWN 记录 —— v1.0-plan B7）。ev= 说明为什么打这一行：
+# 不要只看有没有 SHUTDOWN 记录）。ev= 说明为什么打这一行：
 #   start —— 采样开始（另带上一次关机原因、构建戳、内核版本）
 #   wake  —— 发现 suspend_stats/success 变了 = 刚从一次（或几次）挂起里醒来
 #   hb    —— 心跳：HB 秒没打过行（不睡的时候也有数据；附带关键进程 RSS / fd 与 dropbox 计数，供 72 小时狗粮看趋势）
@@ -16,8 +16,8 @@
 # ★ 为什么这样判"唤醒"：`sleep` 用 CLOCK_MONOTONIC，挂起期间不走，所以这个循环【本身不会唤醒机器】；
 #   醒来后最多 POLL 秒内看到 success 变化。代价：醒来不到 POLL 秒就又睡下去的短唤醒（闹钟 / dark resume）
 #   会被下一行合并 —— 每行的 ss_ok 是累计值，两行之差就是中间挂起了几次，不会丢。
-# ★ 每行之后 sync：断电 / 复位时日志要留到最后一次醒来（PERF-4 / BATT：电量耗尽时的行为没有数据）。
-# ⚠️ qcom_stats 在 debugfs，要 root。插着 USB 时 CX 塌缩本来就进不去（复核 PERF-3），计数为 0 不算异常 ——
+# ★ 每行之后 sync：断电 / 复位时日志要留到最后一次醒来（电量耗尽时的行为此前没有数据）。
+# ⚠️ qcom_stats 在 debugfs，要 root。插着 USB 时 CX 塌缩本来就进不去，计数为 0 不算异常 ——
 #   这份采样的意义在于【拔线】之后。
 # ⚠️ 不 setprop、不碰 wakelock、不开关任何服务：allow_suspend 由人来设（standby.sh start 会提示）。
 # ⚠️ screen= 是 debug.tracing.screen_state 的原始值，即 Android 的 Display.STATE_*：2 = 亮屏，1 = 息屏
@@ -45,7 +45,7 @@ qcom() {
     awk '/LPM Stat/{for(i=1;i<=NF;i++) if($i ~ /^count:/){split($i,a,":"); s+=a[2]}} END{printf "ddr_lpm=%d", s}' $QS/ddr_stats 2>/dev/null
 }
 
-# 为什么不睡 / 被谁叫醒（B7 排查用）：
+# 为什么不睡 / 被谁叫醒（排查用）：
 #   wl=      /sys/power/wake_lock 里的用户态锁（gaokun3_nosuspend = allow_suspend 没放开，gaokun3_usbhost = 主机枚举了平板，USB 端口 HAL 持有）
 #   ws_act=  此刻持有中的内核唤醒源（active_since > 0）
 #   ws_top=  累计 wakeup_count 前 5 的唤醒源（名:次数；首末两行相减 = 这段时间谁叫醒了机器）

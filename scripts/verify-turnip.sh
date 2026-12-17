@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
-# M3 验收：确认 Android 真的跑在硬件 turnip 上，且 GPU 没有暗伤。
+# GPU 验收：确认 Android 真的跑在硬件 turnip 上，且 GPU 没有暗伤。
 # 在【宿主机】跑（走 adb），设备需已进 Android。全程只读（帧读回走 exec-out，不在设备上写文件）。
 #
 #   [SER=gaokun3] bash scripts/verify-turnip.sh [浸泡秒数]
-#   退出码：0 = 全过，1 = 有失败项，2 = adb 不通。scripts/accept.sh 的 A 档靠它。
+#   退出码：0 = 全过，1 = 有失败项，2 = adb 不通。scripts/accept.sh 的 A15 靠它。
 #
-# 每一项都对应 Stage 5 踩过的一个坑，别删：
+# 每一项都对应 GPU 启用初期踩过的一个坑，别删：
 #   ro.hardware.vulkan   —— 加载哪个 Vulkan HAL（pastel=软渲染兜底）
 #   Turnip Adreno 690    —— 只有真正初始化成功才会有；属性对了不等于在用
 #   GMU 错误计数         —— GX_BW_PERF_VOTE 超时 / watchdog / gdsc didn't collapse
-#                           三者任一非 0 = D3 那条死亡链又起来了
+#                           三者任一非 0 = SMMU 失速导致的 GMU 死锁链又起来了（docs/dev/gpu-turnip.md 第三节）
 #   上下文故障中断       —— gpu_smmu的arm-smmu-context-fault计数（应为0），即真实GPU页错误，
 #                           地址在dmesg的"*** gpu fault"行（GPU，CB0）或"Unhandled context fault"行（GMU，CB1）
-#   screencap            —— 帧读回；Stage 5 时它会永久卡死，是最灵敏的探针
+#   screencap            —— 帧读回；GPU 启用初期它会永久卡死，是最灵敏的探针
 #
-# ⚠️ 2026-10-04 改（PERF-12）：开机几小时后跑，旧版两处判据会【假阴性】——
+# ⚠️ 2026-10-04 改：开机几小时后跑，旧版两处判据会【假阴性】——
 #   * 第 2 步原来在 logcat -d 里找 "Turnip Adreno"：main 缓冲只有 256 KiB，开机 7 小时后一条都不剩。
 #     改读 dumpsys SurfaceFlinger 的 "GLES:" 行（RenderEngine 走 ANGLE → Vulkan，那一行常驻），
 #     实机：GLES: … ANGLE (Qualcomm, Vulkan 1.3.335 (Turnip Adreno (TM) 690 …), turnip Mesa driver-…)
@@ -49,7 +49,7 @@ recover_count() {
        [ "${a:-0}" -gt "${b:-0}" ] && echo ${a:-0} || echo ${b:-0}'
 }
 # gpu_smmu上下文故障中断的累计次数（各CPU列相加）。按GIC hwirq认行：驱动只取前7个
-# （= NUMCB），kernel/dts/0027之前是710–716（SPI 678–684），之后是712–718（SPI 680–686）；
+# （= NUMCB），linux-patches:patches/dts/0027之前是710–716（SPI 678–684），之后是712–718（SPI 680–686）；
 # apps_smmu的上下文中断从721（SPI 689）起，不在这个范围内。中断计数不会像日志那样滚掉。
 # 一行都没认出来（adb断开或格式变了）时输出空串，由调用处判失败。
 kfault_count() {
@@ -75,7 +75,7 @@ esac
 echo; echo "═══ 3. GPU / GMU 内核侧 ═══"
 A 'echo "  日志覆盖：dmesg 从 $(dmesg 2>/dev/null | head -1 | sed -n "s/^\[ *\([0-9.]*\)\].*/\1/p") 秒起，logd kernel 缓冲从 $(logcat -b kernel -d -v monotonic 2>/dev/null | grep -m1 "^ *[0-9]" | awk "{print \$1}") 秒起"'
 G=$(gmu_count); R=$(recover_count)
-[ "${G:-0}" = 0 ] && ok "GMU 错误行数 0" || bad "GMU 错误行数 ${G}（D3 死亡链）"
+[ "${G:-0}" = 0 ] && ok "GMU 错误行数 0" || bad "GMU 错误行数 ${G}（GMU 死锁链）"
 [ "${R:-0}" = 0 ] && ok "a6xx_recover 0" || bad "a6xx_recover $R 次"
 echo "  --- adreno probe（开机早期的行，日志滚掉后为空属正常）---"
 A 'dmesg | grep -iE "adreno|zap" | tail -4' | sed 's/^/  /'
@@ -92,7 +92,7 @@ DESK="surfaceflinger system_server com.android.systemui com.android.launcher3"
 A "getprop sys.boot_completed; for p in $DESK; do echo \"\$(pidof \$p) \$p\"; done" | sed 's/^/  /'
 P0=$(A "pidof $DESK")
 
-echo; echo "═══ 6. 帧读回（Stage 5 时这一步永久卡死）═══"
+echo; echo "═══ 6. 帧读回（GPU 启用初期这一步永久卡死）═══"
 # exec-out 直接把 PNG 流回宿主机数字节 —— 不在设备上落文件。判据看字节数，不看管道尾巴的退出码。
 N=$($ADB exec-out screencap -p 2>/dev/null | wc -c | tr -d ' ')
 [ "${N:-0}" -gt 1000 ] && ok "screencap 读回 ${N} 字节" || bad "screencap 只读回 ${N:-0} 字节"

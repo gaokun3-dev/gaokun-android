@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# 发版装机验收的 A 档（无人值守）一键跑。逐条对应 docs/dev/release-checklist.md 的 A1–A20。
-# 在【宿主机】跑，走 adb；以只读检查为主，B / C 档（要人在场、长稳与测量）不在这里。
+# 发版装机验收的自动检查（无人值守）一键跑。逐条对应 docs/dev/release-checklist.md 第1节的 A1–A20。
+# 在【宿主机】跑，走 adb；以只读检查为主，人工冒烟、长稳与测量（清单第2–4节）不在这里。
 #
 #   [SER=<设备序列号>] bash scripts/accept.sh [选项]
 #     --readonly          只做只读检查：跳过相机（A12）、麦克风（A13）与真解、真编视频（A11的第5、5b步）
 #     --stamp <戳>        期望的 ro.build.date.utc（候选版的构建戳）；不给就只记录、不判
-#     --profile release   默认。A3（G1 安全默认值）不过判 FAIL
+#     --profile release   默认。A3（发布构建的安全默认值）不过判 FAIL
 #     --profile dev       开发构建（adb 免授权、TCP 5555 是故意的）：A3 只记录
-#     --soak <秒>         A15 跑 verify-turnip.sh 时浸泡这么久再复查（PERF-12 的 A 档是 600）
+#     --soak <秒>         A15 跑 verify-turnip.sh 时浸泡这么久再复查（发版验收用 600）
 #     --video <片子.mp4>  A11 真解一段（verify-hw-codec2.sh 的第 5 步）
 #     --out <目录>        报告目录，默认 out/accept/<戳>-<时间>/
 #   退出码：0 = 没有 FAIL（WARN 要人看一眼，但不挡），1 = 有 FAIL，2 = adb 不通 / 参数错 / 中途掉线
@@ -72,7 +72,7 @@ num()  { case $1 in ''|*[!0-9-]*) lost "${2} 读回 [${1}]" ;; esac; }
 # 判断等式：chk ID 实际值 期望值 说明
 chk()  { if [ "$2" = "$3" ]; then pass "$1" "$4 = $2"; else fail "$1" "$4 = [$2]，应为 $3"; fi; }
 
-say "gaokun3 装机验收 A 档 · $(date '+%F %T') · SER=${SER:-默认} · profile=$PROFILE$([ $RO = 1 ] && echo ' · 只读')"
+say "gaokun3 装机验收（自动检查） · $(date '+%F %T') · SER=${SER:-默认} · profile=$PROFILE$([ $RO = 1 ] && echo ' · 只读')"
 say "报告目录：$OUT"
 
 # ── A1 构建与内核 ──
@@ -92,8 +92,8 @@ if [ "${UP:-0}" -ge 600 ]; then pass A2 "已开机 $((UP / 60)) 分钟"
 else warn A2 "才开机 $((UP / 60)) 分钟：denial 普查与 GPU 判据要开机 ≥10 分钟才算数，建议稍后重跑"; fi
 info "sys.boot.reason = $(R 'getprop sys.boot.reason')；history：$(R 'getprop persist.sys.boot.reason.history' | tr '\n' ' ')"
 
-# ── A3 发布构建的安全默认值（v1.0-plan G1 / 决定 D1）──
-sect "A3 安全默认值（G1）"
+# ── A3 发布构建的安全默认值 ──
+sect "A3 安全默认值"
 a3() {  # ID 实际 期望 说明：release 判 FAIL，dev 只记录
     if [ "$2" = "$3" ]; then pass A3 "$4 = [$2]"
     elif [ "$PROFILE" = dev ]; then info "（dev）$4 = [$2]，发布构建应为 [$3]"
@@ -106,8 +106,8 @@ a3 A3 "$(R 'getprop persist.adb.tcp.port')" "" "persist.adb.tcp.port"
 a3 A3 "$(R 'cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk "\$2 ~ /:15B3\$/ && \$4 == \"0A\"" | wc -l' | tr -d ' ')" 0 "TCP 5555 监听数"
 a3 A3 "$(R 'test -e /product/etc/security/adb_keys && echo 在 || echo 无')" 无 "/product/etc/security/adb_keys"
 
-# ── A4 待机默认值（S1）──
-sect "A4 待机默认值（S1）"
+# ── A4 待机默认值 ──
+sect "A4 待机默认值"
 chk A4 "$(R 'grep "^persist.vendor.gaokun3.allow_suspend=" /vendor/build.prop | cut -d= -f2')" 1 "镜像默认 allow_suspend（/vendor/build.prop）"
 info "设备当前 persist.vendor.gaokun3.allow_suspend = [$(R 'getprop persist.vendor.gaokun3.allow_suspend')]（开发机持久 0 是故意的）"
 
@@ -141,7 +141,7 @@ done
 
 # ── A8 Wi-Fi / 热点 / WLAN直连 ──
 sect "A8 Wi-Fi / 热点 / WLAN直连"
-# B16 的 RRO（rro/Gaokun3WifiOverlay，target com.android.wifi.resources）：先查资源值，再查活动网络上的实际值
+# Wi-Fi 的 RRO（rro/Gaokun3WifiOverlay，target com.android.wifi.resources）：先查资源值，再查活动网络上的实际值
 TB=$(R 'cmd overlay lookup com.android.wifi.resources com.android.wifi.resources:string/config_wifi_tcp_buffers')
 case $TB in *8388608*) pass A8 "config_wifi_tcp_buffers = $TB" ;; *) fail A8 "config_wifi_tcp_buffers = [$TB]，应含 8388608" ;; esac
 TBA=$(R 'dumpsys connectivity 2>/dev/null | grep -m1 -o "TcpBufferSizes: [0-9,]*"')
@@ -167,7 +167,7 @@ R 'pm list features' | grep -qx "feature:android.hardware.usb.host" && pass A9 "
 # ── A10 NTP 与时间 ──
 sect "A10 NTP"
 NS_=$(R 'settings get global ntp_server')
-[ "$NS_" = null ] && pass A10 "ntp_server 没有手动设（走镜像的服务器列表）" || warn A10 "ntp_server = [$NS_]（开发机手动设过？验 B22 时要先 settings delete）"
+[ "$NS_" = null ] && pass A10 "ntp_server 没有手动设（走镜像的服务器列表）" || warn A10 "ntp_server = [$NS_]（开发机手动设过？人工核对校时前要先 settings delete）"
 DS=$(R 'date +%s'); num "$DS" "设备 date +%s"
 DT=$(( DS - $(date +%s) )); DT=${DT#-}
 if [ "$DT" -le 5 ]; then pass A10 "设备与宿主机时间差 ${DT} 秒"
@@ -206,7 +206,7 @@ else
     T0=$(R 'date "+%m-%d %H:%M:%S.000"')
     R "$MS -r 48000 -c 2 -t 5 -T" > "$OUT/mic-smoke.txt" 2>&1
     r=$(grep -a '^RESULT:' "$OUT/mic-smoke.txt" | tail -1)
-    # 成功行是 "RESULT: PASS (开头静音 N ms)"（device/huawei/gaokun3/audio/tools/mic-smoke.c:511），不能精确比较
+    # 成功行是 "RESULT: PASS (开头静音 N ms)"（device/huawei/gaokun3/audio/tools/mic-smoke.c 的 main()），不能精确比较
     case $r in
         "RESULT: PASS"*) pass A13 "$r" ;;
         *) fail A13 "${r:-没有 RESULT 行}（见 mic-smoke.txt）" ;;
@@ -227,7 +227,8 @@ else
     R "grep -c libgaokunhisteneffect.so /proc/${EP%% *}/maps" | grep -qv '^0$' \
         && pass A14 "effect HAL 已加载 libgaokunhisteneffect.so" || fail A14 "effect HAL 的 maps 里没有 libgaokunhisteneffect.so"
 fi
-# 只数 effect 相关的行（原始报错的形状见 device/huawei/gaokun3/effects/README.md:265-267：soundfx 路径 + effect HAL 进程）；
+# 只数 effect 相关的行（报错里是 soundfx 路径 + effect HAL 进程；来由见 device/huawei/gaokun3/effects/README.md
+#   “架构与构建集成”一节的 APEX 链接器命名空间放行）；
 # App / 游戏自己的 linker 命名空间报错不归这一项，只记一笔
 NSRE='soundfx|histen|audio\.effect'
 NSL=$(R 'logcat -b all -d 2>/dev/null | grep -v "adbd service requested" | grep "not accessible for the namespace"')
@@ -237,7 +238,7 @@ NA=$(printf '%s\n' "$NSL" | grep -ciE "$NSRE"); NO=$(printf '%s\n' "$NSL" | grep
 [ "$((NO - NA))" = 0 ] || info "另有 $((NO - NA)) 行别的进程的 namespace 报错（App 自己的，不算 A14），例：$(printf '%s\n' "$NSL" | grep -viE "$NSRE" | head -1 | cut -c1-160)"
 
 # ── A15 GPU ──
-# A18 要的是浸泡期间的增量（PERF-12 A 档）：A15 前后各存一份频率 / 温度快照 —— 开机以来的累计值受开机时长影响，跨版本没法比
+# A18 要的是浸泡期间的增量：A15 前后各存一份频率 / 温度快照 —— 开机以来的累计值受开机时长影响，跨版本没法比
 FREQ_CMD='for p in /sys/devices/system/cpu/cpufreq/policy*; do echo "== $p"; cat $p/stats/time_in_state; done; echo "== gpu"; cat /sys/class/devfreq/3d00000.gpu/trans_stat'
 THERM_CMD='for z in /sys/class/thermal/thermal_zone*; do echo "$(cat $z/type) $(cat $z/temp)"; done; for c in /sys/class/thermal/cooling_device*; do echo "$(cat $c/type) cur_state=$(cat $c/cur_state)"; done'
 R "$FREQ_CMD" > "$OUT/freq-before.txt"
@@ -251,7 +252,7 @@ info "$(grep '小结' "$OUT/verify-turnip.txt")"
 R "$FREQ_CMD" > "$OUT/freq-after.txt"
 R "$THERM_CMD" > "$OUT/thermal-after.txt"
 T15=$(( $(date +%s) - T15 ))
-[ "$SOAK" = 0 ] && info "（没浸泡；PERF-12 的 A 档要 --soak 600）"
+[ "$SOAK" = 0 ] && info "（没浸泡；发版验收要 --soak 600）"
 
 # ── A16 本次开机以来的崩溃 ──
 sect "A16 崩溃（dropbox，本次开机以来）"
@@ -267,8 +268,8 @@ N=$(since system_server_crash | wc -l | tr -d ' ')
 #   App      —— tombstone 的 "uid:" ≥ 10000（应用 / isolated 进程），或 /data/app 下的可执行文件：判 WARN
 #   系统进程 —— 其余（镜像里的路径、zygote64、media.codec 这类裸名、读不出来的）：判 FAIL
 # 不按"名字带点"认 App：media.codec / media.swcodec 这些系统服务的进程名也带点。
-# 头两行的格式见 refs/lineage-system-core/debuggerd/libdebuggerd/tombstone_proto_to_text.cpp:112-114
-# B9 冒烟、C1 跑游戏之后再跑 accept 时，游戏自己的 native 崩溃不该被算成系统回归
+# 头两行的格式见 AOSP system/core 的 debuggerd/libdebuggerd/tombstone_proto_to_text.cpp 的 print_thread_header()
+# 人工冒烟、跑游戏之后再跑 accept 时，游戏自己的 native 崩溃不该被算成系统回归
 NT=0; NTT=0; NTA=0
 for f in $(since SYSTEM_TOMBSTONE); do
     hd=$(R "(zcat /data/system/dropbox/$f 2>/dev/null || cat /data/system/dropbox/$f) | grep -m2 -oE '>>> .* <<<|^uid: [0-9]+'")
@@ -336,11 +337,11 @@ CD=$(grep -c 'cur_state=[1-9]' "$OUT/thermal.txt")
 [ "$CD" = 0 ] && pass A18 "cooling_device 全为 0（空闲时没有压频）" || warn A18 "$CD 个 cooling_device > 0（空闲时就在压频？看 thermal.txt）"
 [ -s "$OUT/qcom_stats.txt" ] && pass A18 "快照已存：suspend_stats / qcom_stats / time_in_state / trans_stat / thermal" || fail A18 "qcom_stats 读不出来（要 root / debugfs）"
 
-# ── A19 GApps（D7：只发 GApps 版）──
+# ── A19 GApps（只发 GApps 版）──
 sect "A19 GApps"
-R 'pm list packages com.google.android.gms' | grep -qx "package:com.google.android.gms" && pass A19 "com.google.android.gms 已装" || fail A19 "没有 com.google.android.gms（D7 只发 GApps 版）"
+R 'pm list packages com.google.android.gms' | grep -qx "package:com.google.android.gms" && pass A19 "com.google.android.gms 已装" || fail A19 "没有 com.google.android.gms（只发 GApps 版）"
 
-# ── A20 root（D6：保留 KSU 并披露）──
+# ── A20 root（保留 KSU 并披露）──
 sect "A20 root"
 [ "$(R 'id -u')" = 0 ] && pass A20 "root 可用（$(R 'id -Z' 2>/dev/null)）" || fail A20 "拿不到 root（KSU 坏了，或没给 shell 授权）"
 
