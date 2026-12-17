@@ -96,7 +96,7 @@
     repo sync之后运行vendor/gaokun3-patches/scripts/prepare-tree.sh（docs/BUILDING.zh-CN.md）。
   -->
   <project path="device/huawei/gaokun3" name="gaokun3-dev/android_device_huawei_gaokun3"
-           remote="github" revision="29864b87652932f981ff38a59febeb0120b5b3d3" />
+           remote="github" revision="bf803595ff36cf50941613270ead4b343d835724" />
   <!--
     vendor/gaokun3-patches —— AOSP与crDroid项目的补丁队列（patches/<目录>/）、准备源码树的
     scripts/prepare-tree.sh与下载构建输入的fetch-*.py。每次repo sync之后在源码树根目录运行
@@ -104,14 +104,14 @@
     revision钉在提交上。
   -->
   <project path="vendor/gaokun3-patches" name="gaokun3-dev/crdroid-patches"
-           remote="github" revision="a48d0de2604c8acf195e8dd66cd915bb8966aa49" />
+           remote="github" revision="a9b5336403f69dcd8263417f16f3e7f7fe5694a4" />
   <!--
     vendor/huawei/gaokun3 —— 二进制文件（固件、传感器配置、Histen 引擎、麦克风阵列系数、降噪模型、人脸模型）。
     由 device/huawei/gaokun3/extract-files.py 按 proprietary-files.txt 生成，device.mk 继承其中的
     gaokun3-vendor.mk。revision 钉在提交上：设备树与它一起更新（见 docs/dev/vendor-repo.md）。
   -->
   <project path="vendor/huawei/gaokun3" name="gaokun3-dev/android_vendor_huawei_gaokun3"
-           remote="github" revision="85c7e0236437d6ebe3089f355015c2c306601658" />
+           remote="github" revision="f480bb147816dff15e2910b5bf7c5858a738af34" />
   <!--
     bootable/gk3boot —— 统一启动入口gk3boot。ROM从这里按源码编libgk3core（core/Android.bp，
     boot_control HAL与gaokun3-bootimg-extract静态链接）；gk3boot-stage1.efi、gk3boot.efi与fastboot.img

@@ -118,7 +118,7 @@ VA_DEC0 Volume = 112, VA_DEC1 Volume = 112
    - AOSP `StreamAlsa`的采集线程每10 ms从ALSA读取480帧写入容量为3840帧（8块）的`MonoPipe`，但其内部的`OffsetProvider`设置`setpoint = capacity / 2`，将写入速率钳制在平均每11.25 ms一块，导致每8块必然溢出丢弃1块。`crdroid-patches:patches/hardware-interfaces/0003`将采集`MonoPipe`容量翻倍。
    - AOSP `StreamPrimary::transfer`原本对采集流也按墙钟休眠（`sleep`）定拍，而非按ALSA硬件就绪数据驱动，造成开头约171 ms全零静音与124 ms交付延迟。`crdroid-patches:patches/hardware-interfaces/0004`将采集方向的`transfer`改为直接在`mAlsaDeviceProxy->read()`上阻塞等待硬件数据就绪，启动静音降至0 ms、单次交付耗时降至约1 ms。
 
-## 四、低延迟音频播放与音游偏移修复（`crdroid-patches:patches/tinyalsa/0001`、`crdroid-patches:patches/hardware-interfaces/0006`、`0011`、`0015`、`linux-patches:patches/audio/0008`）
+## 四、低延迟音频播放与音游偏移修复（`crdroid-patches:patches/tinyalsa/0001`、`crdroid-patches:patches/hardware-interfaces/0006`、`0011`、`0015`、`0017`、`linux-patches:patches/audio/0008`、`0015`–`0018`）
 
 1. **`tinyalsa`周期重算修复（`crdroid-patches:patches/tinyalsa/0001`）**：
    AOSP `libaudiohal@aidl`请求打开`hw:0,1`时传入`period_size=1024, period_count=4`，而内核`q6apm-dai`要求period是固定步长的整数倍（当时为480帧），在`SNDRV_PCM_IOCTL_HW_REFINE`中将`period_size`向上取整为`1440`（`buffer_size=5760`）。然而`external/tinyalsa_new/src/pcm.c`的`pcm_set_config()`仍用修改前的`1024`计算`sw_params.stop_threshold = 4096`。当环形缓冲区剩余帧数达到`5760 - 4096 = 1664`帧时，ALSA立即误判XRUN并中断流，引发持续爆音与断流。`crdroid-patches:patches/tinyalsa/0001`修正`pcm_set_config()`以内核返回的实际`period_size`计算`buffer_size`与`stop_threshold`。
@@ -128,11 +128,21 @@ VA_DEC0 Volume = 112, VA_DEC1 Volume = 112
    AOSP示例实现`StreamPrimary::transfer`在播放方向同样维护一条合成墙钟：一旦上层混音线程唤醒稍晚，HAL就打印`skipping transfer`并将整块音频直接丢弃，导致音乐游戏出现严重的节奏漂移与吞音。`crdroid-patches:patches/hardware-interfaces/0006`在播放方向当ALSA proxy就绪时直接调用阻塞式ALSA写入，由声卡硬件时钟自然反压上层混音线程。
    播放位置按ALSA实际播出的帧数上报：打开设备时客户端已交付的帧数，加上此后未能写入ALSA而丢弃的帧数，再加上ALSA已播出的帧数。输出流暂时没有连接设备时（框架改换设备时先断开、再连接新设备），框架照常消费并计数客户端的数据，但不交给HAL。连到另一个设备时HAL会重新打开设备、从头计数（见上文“播放中插拔”）；连回仍然打开的同一设备时不会重新打开，这些帧不在上面三项之中，播放位置会一直偏低。`crdroid-patches:patches/hardware-interfaces/0015`在每次写入时，把客户端帧数超出上次写入终点的部分计入丢弃数。这些帧要到重新连接后的第一次写入时才计入。
 4. **播放缓冲只用3个period（`crdroid-patches:patches/hardware-interfaces/0011`）**：
-   alsa_utils给内置设备配ALSA缓冲时，period数统一取`ro.hardware.audio.tinyalsa.period_count`（默认4），播放和录音共用。`crdroid-patches:patches/hardware-interfaces/0011`在`openProxyForAttachedDevice()`里只对输出设备改用`ro.vendor.audio.primary.out_period_count`（`device.mk`设3）：块大小不变，只是切成3个period，内核`q6apm-dai`再按播放period步长向上取整。播放块为5 ms（`ro.vendor.audio.primary.out_latency_ms=5`）时得到3 × 240帧（15 ms）。录音方向保持4个，因为采集钩子在I/O线程里处理85 ms的块（通话降噪最长约51 ms才回退），这段时间新来的数据要靠录音缓冲接住。播放不能再减到2个：DSP缺数据时会扣着最后一个period不放，ALSA不会报XRUN，FastMixer与轨道的欠载计数也都是0，断音只能在游戏里听出来。
+   alsa_utils给内置设备配ALSA缓冲时，period数统一取`ro.hardware.audio.tinyalsa.period_count`（默认4），播放和录音共用。`crdroid-patches:patches/hardware-interfaces/0011`在`openProxyForAttachedDevice()`里只对输出设备改用`ro.vendor.audio.primary.out_period_count`（`device.mk`设3）：块大小不变，只是切成3个period，内核`q6apm-dai`再按播放period步长向上取整。播放块为5 ms（`ro.vendor.audio.primary.out_latency_ms=5`）时得到3 × 240帧（15 ms）。录音方向保持4个，因为采集钩子在I/O线程里处理85 ms的块（通话降噪最长约51 ms才回退），这段时间新来的数据要靠录音缓冲接住。写入模式的播放不能再减到2个：DSP缺数据时会扣着最后一个period不放，ALSA不会报XRUN，FastMixer与轨道的欠载计数也都是0，断音只能在游戏里听出来。扬声器改用拉取模式后单独设为2个，见第6项。
 5. **播放period步长240帧（`linux-patches:patches/audio/0008`）**：
    主线`q6apm-dai`把播放和录音的period与缓冲都限制为480帧（10 ms）的整数倍，注释称是为了适应DSP的限制。这样HAL即使改用5 ms的块，ALSA缓冲仍至少是3 × 480帧。实测SC8280XP的ADSP播放5 ms的period没有问题：扬声器（`MultiMedia2`，WSA codec DMA）和有线耳机（`MultiMedia1`，RX codec DMA）用3 × 240帧在游戏里都没有断音，扬声器上声学回环测得的时间戳误差与10 ms时相同。DSP真正需要的是排队的period多于两个，所以`0011`的3个period仍然必要。录音保持480帧。
    代价：HAL写入时DSP手上剩两个period，即10 ms，原来是20 ms，FastMixer或HAL写线程偶尔停顿超过10 ms就可能断音，而且没有计数器能看到。primary是唯一的输出，息屏放音乐等所有播放都按5 ms的周期运行，FastMixer和HAL的唤醒次数翻倍，对续航的影响尚未实测。
-   `0008`必须与`out_latency_ms=5`一起使用：内核还是480帧步长时，period会被取整到480帧，缓冲并不缩短；内核是240帧步长、播放块却是10 ms时，ALSA是3 × 240帧而HAL一次写入两个period，DSP手上可能只剩一个period，有断音风险，尚未实测。若发布后出现断音，可先把`out_period_count`改为4（4 × 240帧，已测无断音），不必改内核。
+   `0008`必须与`out_latency_ms=5`一起使用：内核还是480帧步长时，period会被取整到480帧，缓冲并不缩短；内核是240帧步长、播放块却是10 ms时，ALSA是3 × 240帧而HAL一次写入两个period，DSP手上可能只剩一个period，有断音风险，尚未实测。若发布后出现断音，可先把`out_period_count`改为4（4 × 240帧，已测无断音），不必改内核；扬声器由`out_period_count.0.1`单独设定（见第6项），需改那一项。
+6. **扬声器改用拉取模式，播放缓冲2个period（`audio/tplg-speaker-pull-mode.py`、`crdroid-patches:patches/hardware-interfaces/0017`、`linux-patches:patches/audio/0015`–`0018`）**：
+   拓扑中`MultiMedia2`（扬声器，`hw:0,1`）流图的共享内存端点由写入模式（`WR_SHARED_MEM_EP`）改为拉取模式（`SH_MEM_PULL_MODE`）：DSP不再等内核逐个交给它period，而是每1 ms自行从环形缓冲读取，并把读取位置写入共享的位置缓冲，因此不再需要排着两个以上的period。`crdroid-patches:patches/hardware-interfaces/0017`允许单个PCM覆盖period数（`ro.vendor.audio.primary.out_period_count.<card>.<device>`），`device.mk`给`hw:0,1`设2个（2 × 240帧，10 ms）；耳机与DisplayPort仍为写入模式，保持3个。声学回环实测时间戳误差与写入模式相同，应用按时间戳算出的输出延迟比3个period时少约5 ms。拉取模式下DSP读过应用的写入位置时ALSA会报XRUN，欠载可以计数。
+   主线`q6apm-dai`的拉取模式此前没有拓扑用过，以下问题由内核补丁解决：
+   - 流图在prepare时就启动：应用尚未写入数据，DSP已开始读取，每次开始播放都欠载并连续重启数秒；欠载后流图也不停止，DSP继续播放环形缓冲里的旧数据。`linux-patches:patches/audio/0016`改为触发开始时启动、停止时停止，并且拉取模式的播放不再声明暂停与挂起后恢复（流图重新启动后从环形缓冲开头读起）。
+   - 触发开始时同步等待流图命令的应答，而水位事件与应答经同一个接收线程送达，事件在其中获取流锁，会把应答卡到命令超时。`linux-patches:patches/audio/0016`改由每个流单独的线程上报水位事件。
+   - DPCM默认先触发前端：扬声器后端启动约8 ms（两次DSP命令，两颗WSA883x解除静音时各等3 ms），其间DSP已在读取，应用却被阻塞在触发开始的那次写入里。`linux-patches:patches/audio/0017`让播放前端在后端之后触发（停止时随之先停前端）。
+   - 水位事件只在period边界：应用不在边界写入时会多等一整个period，2个period时余量只剩约1 ms。`linux-patches:patches/audio/0018`每1 ms设一级水位，播放时约每秒1000个事件。
+   - 接收线程是普通优先级的工作队列，CPU满载时会推迟数毫秒。`linux-patches:patches/audio/0015`改为`SCHED_FIFO` 1的内核线程。
+   HAL的写入线程也必须实时调度：按普通调度（nice −19）运行时，8核满载下每分钟欠载约5次。AIDL HAL只对带`AUDIO_OUTPUT_FLAG_FAST`的输出以`SCHED_FIFO` 3运行写入线程（`Stream.cpp`的`setWorkerThreadPriority`），因此primary output加上该标志。primary是唯一的输出，该标志在框架中只参与输出选择与FAST轨准入，实际变化只有写入线程的调度方式。
+   拓扑、`device.mk`的period数与内核补丁须一起使用：旧内核配拉取模式拓扑会出现上述连续重启与旧数据回放；写入模式拓扑配2个period会断音且没有计数。vendor仓库中的拓扑已用`audio/tplg-speaker-pull-mode.py`改为拉取模式；`crdroid-patches`的`scripts/prepare-tree.sh`检查`prebuilt-boot/`中的内核带这组补丁。
 
 ## 五、蓝牙耳机通话（HFP软件数据通路，`crdroid-patches:patches/hardware-interfaces/0012`）
 
