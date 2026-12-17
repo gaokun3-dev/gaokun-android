@@ -36,7 +36,7 @@ Android App / SystemUI / SurfaceFlinger (renderengine = skiagl / skiavkthreaded)
 | Zap Shader | `qcom/sc8280xp/HUAWEI/gaokun3/qcdxkmsuc8280.mbn` | 离开安全模式所需的签名微码，在设备树`gpu@3d00000`节点的`zap-shader`子节声明 |
 | Vulkan HAL | `/vendor/lib64/hw/vulkan.freedreno.so` | `ro.hardware.vulkan=freedreno`，声明`android.hardware.vulkan.version=4206592`（`0x403000`，1.3） |
 | OpenGL ES实现 | ANGLE（`ro.hardware.egl=angle`） | 将GLES 2.0/3.x调用翻译为Turnip Vulkan调用，无需编译Gallium `libgallium_dri.so` |
-| Gralloc HAL | `minigbm_msm`（`IMapper5`） | 分配`MSM_SUBMIT`与DPU兼容的DMA-BUF，支持`DRM_FORMAT_MOD_QCOM_COMPRESSED`（UBWC）与线性布局（当前`device.mk`仍保留`vendor.minigbm.debug=nocompression`以强制分配线性缓冲） |
+| Gralloc HAL | `minigbm_msm`（`IMapper5`） | 分配`MSM_SUBMIT`与DPU兼容的DMA-BUF，支持`DRM_FORMAT_MOD_QCOM_COMPRESSED`（UBWC）与线性布局 |
 | 节点权限与SELinux | `/dev/dri/renderD*` `0666`、`/dev/dri/card*` `0660`（`system:graphics`） | `vulkan.freedreno.so`必须标记为`same_process_hal_file`，以便普通应用进程在沙箱内直接打开渲染节点并加载同进程HAL |
 
 ## 二、Android Native Buffer（ANB）延迟绑定修复（`patches/mesa/0001`）
