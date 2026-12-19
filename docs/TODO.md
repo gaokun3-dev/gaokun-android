@@ -23,5 +23,5 @@
 - **固定WLAN直连的设备地址**：P2P Device的地址取自固件每次开机变化的MAC，对方设备保存的群组在平板重启后可能无法直接使用。可以为它派生与`wlan0`类似的固定地址。wpa_supplicant的`p2p_device_random_mac_addr=2`从`wlan0`使用的配置读取持久地址，而该配置每次开机都由`/vendor/etc/wifi/wpa_supplicant.conf`覆盖，并且需要框架开启P2P的MAC随机化，不能直接使用。背景见[`dev/android-bringup.md`](dev/android-bringup.md)的Wi-Fi一节。
 - **在设置里显示Android ID**，方便用户自己登记Google认证
 - **收紧SELinux策略**：rproc-kick、hexagonrpcd、bootctl的规则收窄；crDroid 17.0的`external/tinyalsa`已给`tinymix`加上`vendor_available: true`，可在`device.mk`改装`tinymix.vendor`并调整`audio-route.sh`的查找顺序，让`audioroute`不再需要`vendor_executes_system_violators`。
-- **统一启动入口的后续**：不再依赖ESP上的派生文件；AVB校验。
+- **统一启动入口的后续**：AVB校验。
 - **otapreopt**
