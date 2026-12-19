@@ -43,6 +43,7 @@ echo $?        # 0 = 无FAIL；1 = 有FAIL；2 = adb不通或中途掉线（不�
 | 相机与硬件视频编解码（`camera/`、`iris/`、`v4l2-codec2/`） | 核对模组探测与前后摄方向/相位对焦；多路并发硬件编码（如录屏+录像）、HEVC Main 10与息屏继续编码不挂起；视频播完seek/分辨率切换；`adb bugreport`期间Codec2 HAL无`SIGSYS`退出 | [camera.md](camera.md)、[audio-video.md](audio-video.md) |
 | 音频与蓝牙（`audio/`、`effects/`、`speakerfx/`、`micarray/`、`denoise/`） | 扬声器音效三档（关闭/低音增强/华为Histen）切换且不影响耳机；外放通话回声消除与各场景麦克风降噪开关；蓝牙耳机通话双向语音与切回平板 | [audio-video.md](audio-video.md) |
 | 触摸屏与手写笔（`input/`、`stylus/`、`parts/`） | 防误触开关与游戏自动关闭联动；手写笔平滑档位、双击默认“关”、断开与吸附重连、未配对/笔尖松动提示及跨设备后吸附恢复；验证“MateBook E Go设置”总入口与控制中心自动添加的3个磁贴联动 | [palm-rejection.md](palm-rejection.md)、[stylus.md](stylus.md) |
+| 跨设备通行密钥（`android/vendor-gapps/`） | 在Google Play服务更新完成后，选择使用其他手机或平板电脑登录，确认二维码持续显示。两端开启蓝牙并联网，用已保存通行密钥的手机扫码，确认登录或取消后能返回应用。不要在报告中附上二维码或账号信息 | [GApps补丁](../../patches/android/vendor-gapps/) |
 | Wi-Fi、热点与WLAN直连（`wifi/`、`packages-modules-wifi/`） | 确认重启后`wlan0`稳定MAC不变、国家码与2.4 GHz 12/13信道正常；STA+AP并发与WPA2/WPA3混合路由稳定；WLAN直连发现连接与开启热点时的互斥行为；息屏期间推送唤醒与断线自动回连 | [android-bringup.md](android-bringup.md) |
 
 ## 4. 日常观察与按需测量
