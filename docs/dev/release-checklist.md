@@ -22,7 +22,7 @@ echo $?        # 0 = 无FAIL；1 = 有FAIL；2 = adb不通或中途掉线（不�
 
 | 检查项 | 操作与判据 |
 | --- | --- |
-| 升级与开机 | OTA装入备用槽重启进桌面（确认数据保留、`getprop vendor.gaokun3.bootentry.via`为`gk3boot`且`error`为空） |
+| 升级与开机 | OTA装入备用槽重启进桌面（确认数据保留、`getprop vendor.gaokun3.bootentry.stage1`与`version`非空且与锁定版本一致、`error`为空） |
 | 显示与窗口 | 自动亮度与自动旋转响应正常；切换一次桌面模式磁贴，任选一个已开启平行视界的应用确认分栏正常 |
 | 触摸、手写笔与键盘 | 触摸无断触/漂移；手写笔书写几笔并吸附充电区域确认弹出电量小窗；磁吸键盘打字、触控板与合盖息屏正常 |
 | 音频与相机 | 扬声器外放与耳机（有线或蓝牙）正常出声无爆音；前后摄各拍一张照片正常对焦成片；系统录屏几秒可正常回放 |
@@ -59,6 +59,6 @@ echo $?        # 0 = 无FAIL；1 = 有FAIL；2 = adb不通或中途掉线（不�
 | 检查项 | 操作方法与通过判据 |
 | --- | --- |
 | 文档、发版说明与安装器链接 | 确认`README*.md`、`docs/known-limitations*.md`、`docs/FAQ*.md`、`docs/TODO.md`与本版一致，`README*.md`与`docs/INSTALL*.md`中的安装器链接指向最新的安装器发布（新版本发布在安装器仓库）；补齐`docs/relnotes/v<版本>{,.zh-CN}.md`中的`<YYYYMMDD>`与`<大小>`、检查已知限制/Root/签名/GPL清单披露完整并删除顶部`TODO(release)`注释；运行`python3 -I scripts/check-doc-links.py`为0问题 |
-| 构建与产物预检 | 构建时不设`GAOKUN3_DEV_BUILD`，运行`release.sh --dry-run --no-build`确认断言全通过（覆盖非开发构建安全默认值、各分区`date.utc`时间戳一致、`gk3boot`版本不含`-dirty`且与`prebuilt-gk3boot`一致、`persist.vendor.gaokun3.gk3boot=action`）；如有内核改动，额外抽检`/proc/config.gz`与仓库配方一致 |
+| 构建与产物预检 | 构建时不设`GAOKUN3_DEV_BUILD`，运行`release.sh --dry-run --no-build`确认断言全通过（覆盖非开发构建安全默认值、各分区`date.utc`时间戳一致、`gk3boot`版本不含`-dirty`、`boot.img`的`second`段与vendor中的`gk3boot-stage1.efi`均与`prebuilt-gk3boot`及`gk3boot.lock`一致且无旧布局残留文件）；如有内核改动，额外抽检`/proc/config.gz`与仓库配方一致 |
 | 发布后校验与归档 | 核对GitHub Release与R2上所有附件与`install-artifacts.sha256`、`kernel-source.txt`、`kernel-config.txt`、`kernel-patches.tar.gz`、`crdroid-manifest.xml`链接返回200且字节数一致；归档`out/accept/`报告 |
 | 随本版发布Live安装器 | ROM发布后，按[安装器仓库README](https://github.com/gaokun3-dev/installer/blob/main/README.md)的“发布”一节在安装器仓库推送`live-installer-v<安装器版本>-for-<ROM标签>`标签（如`live-installer-v0.2.0-for-v1.0.0`）：先确认安装器版本号，待草稿Release生成后核对两个ISO、`SHA256SUMS`与`release.txt`，补写说明并发布 |

@@ -282,7 +282,7 @@ PY
         echo "build tree  KernelSU/ HEAD ${KH:-<unknown, or kernel built without KSU>}, rev-list --count ${KCNT:-?} (Kbuild derives the version from it)"
         [ -z "$KFIX" ] || printf '%s' "$KFIX"
         echo
-        echo "## 5. ROM sources (crDroid 16.0)"
+        echo "## 5. ROM sources (crDroid 17.0)"
         echo "$MAN"
         echo "The repository commit below (uncommitted changes to the kernel recipe files at release time: $RDIRTY)"
         echo "pins, in its manifests/local_manifest_gaokun3.xml, this project's changes to the AOSP / crDroid tree"
@@ -316,11 +316,11 @@ else
     #   见 docs/dev/android-bringup.md。
     export BUILD_NUMBER=${BUILD_NUMBER:-$(date -u +%Y%m%d%H%M%S)}
     echo "  BUILD_NUMBER=${BUILD_NUMBER}（进指纹的 incremental）"
-    # vendor/build.prop 是 Make 生成的（crDroid 16 build/make/core/sysprop.mk 的 INSTALLED_VENDOR_BUILD_PROP_TARGET），
+    # vendor/build.prop 是 Make 生成的（crDroid 17 build/make/core/sysprop.mk 的 INSTALLED_VENDOR_BUILD_PROP_TARGET），
     #   规则只依赖属性文件（同文件 build-properties 宏里的规则），日期是命令运行时才 `cat` 的（config.mk 的 BUILD_DATETIME_FROM_FILE）
     #   ⇒ 增量构建里 vendor 属性没变就不重生成，日期 / 指纹 / incremental 停在老构建
     #   （v0.7.0–v0.7.1 的 vendor 一直是 09-28 的 1790597477）。删掉输出逼它重跑。
-    #   （以上依据 AOSP 的 build/make，crDroid 16 的 build/make 待构建机核实；第 2 步有断言把关。）
+    #   （以上依据 AOSP 的 build/make，第 2 步有断言把关。）
     rm -f "$OUT/vendor/build.prop"
     m -j"$(nproc)" bacon superimage
 fi
@@ -386,36 +386,95 @@ PY
     ok "boot.img 的内核带指纹驱动（CONFIG_GAOKUN3_FPCMD=y）"
 fi
 
-# ★ 统一启动入口：vendor 里那份 gk3boot.efi / version 必须就是设备树 prebuilt-gk3boot/ 里那份
-#   （sha256 清单随 vendor 下发，release.sh 断言一致）。device.mk 对它用 wildcard ——
-#   prebuilt 在而 vendor 里没有 / 不同，说明 out/ 是另一次构建或增量构建没重拷，发出去的入口不是验过的那个。
-#   prebuilt 不在时只报 vendor 里有没有（发不带入口的版本是允许的，属性缺省 off 也不会部署）。
+# ★ 统一启动入口（两级加载，第二级嵌有 fastboot 执行端并放进 boot.img 的 second 段）：
+#   - 第二级 gk3boot.efi 必须与 gk3boot.lock 一致，且逐字节等于 boot.img 的 second 段；
+#   - 第一级 gk3boot-stage1.efi 必须与 gk3boot.lock 一致，且逐字节进了 $OUT/vendor/boot/gk3boot/；
+#   - prebuilt-gk3boot/version 必须与 gk3boot.lock 一致，且正式发版不得含 -dirty；
+#   - $OUT/vendor/boot/gk3boot/ 中不得残留旧布局的 gk3boot.efi、fastboot.img 或 version
+#     （增量构建删除 PRODUCT_COPY_FILES 项不会清理 out/ 里的旧文件）。
 GKP=device/huawei/gaokun3/prebuilt-gk3boot
 GKV=$OUT/vendor/boot/gk3boot
-if [ -f "$GKP/gk3boot.efi" ]; then
-    for f in gk3boot.efi version; do
-        [ -f "$GKV/$f" ] || die "prebuilt-gk3boot/$f 在，而 \$OUT/vendor/boot/gk3boot/$f 不在 —— vendor 镜像没带上入口（device.mk 的 wildcard？两样要同时在）"
-        [ "$(sha256sum "$GKP/$f" | cut -d' ' -f1)" = "$(sha256sum "$GKV/$f" | cut -d' ' -f1)" ] \
-            || die "vendor 里的 gk3boot/$f 与 prebuilt-gk3boot/$f 不同 —— out/ 不是用这份入口编的"
-    done
-    ok "vendor 里的统一启动入口 = prebuilt-gk3boot（版本 $(head -1 "$GKV/version")，sha256 $(sha256sum "$GKV/gk3boot.efi" | cut -c1-16)）"
-    # 执行端 fastboot.img（可选，与 gk3boot.efi 同一个 version）：同一个规矩 —— prebuilt 有就必须逐字节进了 vendor；
-    #   prebuilt 没有而 vendor 有，说明 out/ 里留着更早那次构建的执行端（PRODUCT_COPY_FILES 删了一项不会删 out/ 里的旧文件）。
-    if [ -f "$GKP/fastboot.img" ]; then
-        [ -f "$GKV/fastboot.img" ] || die "prebuilt-gk3boot/fastboot.img 在，而 \$OUT/vendor/boot/gk3boot/fastboot.img 不在 —— vendor 镜像没带上执行端（device.mk 的 wildcard？）"
-        [ "$(sha256sum "$GKP/fastboot.img" | cut -d' ' -f1)" = "$(sha256sum "$GKV/fastboot.img" | cut -d' ' -f1)" ] \
-            || die "vendor 里的 gk3boot/fastboot.img 与 prebuilt-gk3boot/fastboot.img 不同 —— out/ 不是用这份执行端编的"
-        ok "vendor 里的执行端 fastboot.img = prebuilt-gk3boot（$(stat -c %s "$GKV/fastboot.img") 字节，sha256 $(sha256sum "$GKV/fastboot.img" | cut -c1-16)）"
-    elif [ -f "$GKV/fastboot.img" ]; then
-        echo "· prebuilt-gk3boot 里没有 fastboot.img，但 vendor 里有一份 —— 来自更早的构建？核对后再发（它会以版本 $(head -1 "$GKV/version") 的执行端身份部署）"
-    else
-        echo "· 这一版 vendor 不带执行端 fastboot.img（入口照常；菜单里没有 fastboot 项）"
-    fi
-elif [ -f "$GKV/gk3boot.efi" ]; then
-    echo "· prebuilt-gk3boot 不在，但 vendor 里有 gk3boot $(head -1 "$GKV/version" 2>/dev/null) —— 来自更早的构建？核对后再发"
-else
-    echo "· 这一版 vendor 不带统一启动入口（prebuilt-gk3boot 不在）"
+for f in gk3boot.efi gk3boot-stage1.efi version gk3boot.lock; do
+    [ -f "$GKP/$f" ] || die "缺少 $GKP/$f —— 先运行 vendor/gaokun3-patches/scripts/prepare-tree.sh"
+done
+# 统一用 Python 解析 version 与 gk3boot.lock（去空白与 CRLF、拒绝多行 version 或重复键）
+IFS=$'\t' read -r GKVER GKLOCK S2LOCK S1LOCK < <(python3 - "$GKP/version" "$GKP/gk3boot.lock" <<'PY'
+import sys
+ver_lines = [l.strip() for l in open(sys.argv[1], encoding="utf-8") if l.strip()]
+if len(ver_lines) != 1:
+    sys.exit("prebuilt-gk3boot/version 必须为单行非空版本串")
+lock = {}
+for raw in open(sys.argv[2], encoding="utf-8"):
+    s = raw.strip()
+    if not s or s.startswith("#"):
+        continue
+    if "=" not in s:
+        sys.exit(f"gk3boot.lock 格式错误：{s}")
+    k, v = (x.strip() for x in s.split("=", 1))
+    if k in lock:
+        sys.exit(f"gk3boot.lock 存在重复键：{k}")
+    lock[k] = v
+for k in ("version", "gk3boot.efi", "gk3boot-stage1.efi"):
+    if not lock.get(k):
+        sys.exit(f"gk3boot.lock 缺少 {k}")
+print("\t".join((ver_lines[0], lock["version"], lock["gk3boot.efi"], lock["gk3boot-stage1.efi"])))
+PY
+) || die "解析 prebuilt-gk3boot/version 或 gk3boot.lock 失败"
+[ "$GKVER" = "$GKLOCK" ] \
+    || die "prebuilt-gk3boot/version（$GKVER）与 gk3boot.lock（$GKLOCK）不一致"
+case "$GKVER" in
+    *-dirty*)
+        if [ "$STAGE_ONLY" = 1 ]; then
+            echo "⚠️ gk3boot 版本含 -dirty（$GKVER，--stage-only 不拦）" >&2
+        else
+            die "gk3boot 版本含 -dirty（$GKVER）—— 正式发版须锁定干净的 release"
+        fi ;;
+esac
+S2P=$(sha256sum "$GKP/gk3boot.efi" | cut -d' ' -f1)
+S1P=$(sha256sum "$GKP/gk3boot-stage1.efi" | cut -d' ' -f1)
+if [ "$S2P" != "$S2LOCK" ]; then
+    MSG="prebuilt-gk3boot/gk3boot.efi 的 sha256 与 gk3boot.lock 不一致 —— 重新运行 prepare-tree.sh"
+    [ "$STAGE_ONLY" = 1 ] || die "$MSG"
+    echo "⚠️ ${MSG}（--stage-only 不拦）" >&2
 fi
+if [ "$S1P" != "$S1LOCK" ]; then
+    MSG="prebuilt-gk3boot/gk3boot-stage1.efi 的 sha256 与 gk3boot.lock 不一致 —— 重新运行 prepare-tree.sh"
+    [ "$STAGE_ONLY" = 1 ] || die "$MSG"
+    echo "⚠️ ${MSG}（--stage-only 不拦）" >&2
+fi
+[ -f "$OUT/boot.img" ] || die "找不到 $OUT/boot.img —— 无法校验 second 段的第二级 gk3boot"
+S2=$(python3 - "$OUT/boot.img" <<'PY'
+import hashlib, struct, sys
+f = open(sys.argv[1], "rb"); d = f.read(4096)
+assert len(d) >= 44 and d[:8] == b"ANDROID!", "not an Android boot image"
+ks, ka, rs, ra, ss, sa, tags, page, hv = struct.unpack("<9I", d[8:44])
+assert hv <= 2, f"unexpected boot image header version {hv}"
+assert page in (2048, 4096, 8192, 16384), f"unsupported page size {page}"
+assert len(d) >= (1632, 1648, 1660)[hv], "truncated boot image header"
+if ss == 0:
+    print("EMPTY"); sys.exit()
+pad = lambda n: (n + page - 1) // page * page
+f.seek(pad(1) + pad(ks) + pad(rs))
+b = f.read(ss)
+assert len(b) == ss, "truncated second section"
+print(hashlib.sha256(b).hexdigest())
+PY
+) || die "解析 boot.img 的 second 段失败"
+[ "$S2" != "EMPTY" ] || die "boot.img 的 second 段为空 —— 没有打入第二级 gk3boot.efi（检查 TARGET_BOOTLOADER_IS_2ND）"
+[ "$S2" = "$S2P" ] || die "boot.img 的 second 段与 prebuilt-gk3boot/gk3boot.efi 不同 —— out/ 不是用这份第二级编的"
+ok "boot.img 的 second 段 = prebuilt-gk3boot/gk3boot.efi（版本 $GKVER，sha256 ${S2:0:16}）"
+[ -f "$GKV/gk3boot-stage1.efi" ] \
+    || die "prebuilt-gk3boot/gk3boot-stage1.efi 在，而 \$OUT/vendor/boot/gk3boot/gk3boot-stage1.efi 不在 —— vendor 镜像没带上第一级"
+S1V=$(sha256sum "$GKV/gk3boot-stage1.efi" | cut -d' ' -f1)
+[ "$S1V" = "$S1P" ] || die "vendor 里的 gk3boot-stage1.efi 与 prebuilt-gk3boot/gk3boot-stage1.efi 不同 —— out/ 不是用这份第一级编的"
+ok "vendor 里的第一级 gk3boot-stage1.efi = prebuilt-gk3boot（sha256 ${S1V:0:16}）"
+for stale in gk3boot.efi fastboot.img version; do
+    if [ -f "$GKV/$stale" ]; then
+        MSG="vendor/boot/gk3boot/ 残留旧布局文件 $stale —— 增量构建遗留，先 m installclean 再编"
+        [ "$STAGE_ONLY" = 1 ] || die "$MSG"
+        echo "⚠️ ${MSG}（--stage-only 不拦）" >&2
+    fi
+done
 
 # ★ 发给用户的版本，待机默认必须是开的。开发期（2026-09-18～09-24）
 #   这个默认值是 0；而 v0.6.2 的用户多半从没设过这个属性 ⇒ 发出默认 0 的版本，所有人 OTA 后
@@ -534,7 +593,7 @@ if [ -z "$ACC" ]; then
 fi
 ACC_BAD=()
 if [ -z "$ACC" ]; then
-    ACC_BAD+=("没有验收报告：GK3_ACCEPT_REPORT 没设，$REPO/out/accept/$UTC-*/report.txt 也没有 —— 在 Mac 上跑 SER=gaokun3 bash scripts/accept.sh --stamp ${UTC}，再把 report.txt scp 过来")
+    ACC_BAD+=("没有验收报告：GK3_ACCEPT_REPORT 没设，$REPO/out/accept/$UTC-*/report.txt 也没有 —— 在主机上跑 SER=<设备序列号> bash scripts/accept.sh --stamp ${UTC}，再把 report.txt 传过来")
 elif [ ! -f "$ACC" ]; then
     ACC_BAD+=("GK3_ACCEPT_REPORT=$ACC 不是文件")
 else
@@ -640,7 +699,7 @@ if [ "$STAGE_ONLY" = 1 ]; then
 fi
 
 # ═══ 同名对象不许悄悄换内容 ═══
-# OTA 包名只含日期（crDroidAndroid-16.0-<日期>-gaokun3-….zip），VER 就是它去掉 .zip。同一天出两个版本，
+# OTA 包名只含日期（crDroidAndroid-17.0-<日期>-gaokun3-….zip），VER 就是它去掉 .zip。同一天出两个版本，
 # builds/<zip> 与 install/$VER/* 的键完全相同 —— 后传的会悄悄盖掉先发的，已经贴出去的链接（发版说明 /
 # GitHub 发布页里的 R2 链接）就换了内容。所以：这几个键在 R2 上已存在、且字节与本地不同 ⇒ 一个都不传、停下。
 #   字节相同（重跑同一版，例如上次传到一半断了）照常放行。判据是 ETag == MD5（r2-upload.py check() 的注释）。
