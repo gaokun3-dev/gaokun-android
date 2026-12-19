@@ -338,7 +338,26 @@ CD=$(grep -c 'cur_state=[1-9]' "$OUT/thermal.txt")
 
 # ── A19 GApps（D7：只发 GApps 版）──
 sect "A19 GApps"
-R 'pm list packages com.google.android.gms' | grep -qx "package:com.google.android.gms" && pass A19 "com.google.android.gms 已装" || fail A19 "没有 com.google.android.gms（D7 只发 GApps 版）"
+if R 'pm list packages com.google.android.gms' | grep -Fxq 'package:com.google.android.gms'; then
+    pass A19 "com.google.android.gms 已装"
+    # 跨设备通行密钥使用单独的系统服务。普通密码提供程序可用时，扫码入口仍可能缺失。
+    CM_HYBRID=$(R 'cmd overlay lookup --user 0 android android:string/config_defaultCredentialManagerHybridService')
+    CM_PACKAGE=com.google.android.gms
+    CM_CLASS=.auth.api.credentials.credman.service.RemoteService
+    CM_SHORT=$CM_PACKAGE/$CM_CLASS
+    CM_FULL=$CM_PACKAGE/$CM_PACKAGE$CM_CLASS
+    # ComponentName同时接受缩写和完整类名。查询服务时限定MATCH_SYSTEM_ONLY（0x100000）。
+    if [ "$CM_HYBRID" != "$CM_SHORT" ] && [ "$CM_HYBRID" != "$CM_FULL" ]; then
+        warn A19 "跨设备通行密钥服务未指向Google Play服务的RemoteService"
+    elif ! R 'cmd package query-services --brief --components --user 0 --query-flags 1048576 -a android.service.credentials.system.CredentialProviderService -p com.google.android.gms' |
+            grep -Fxq -e "$CM_SHORT" -e "$CM_FULL"; then
+        warn A19 "未找到可用的Google跨设备凭据系统服务"
+    else
+        pass A19 "跨设备通行密钥服务配置与已安装的系统服务一致"
+    fi
+else
+    fail A19 "没有 com.google.android.gms（D7 只发 GApps 版）"
+fi
 
 # ── A20 root（D6：保留 KSU 并披露）──
 sect "A20 root"
