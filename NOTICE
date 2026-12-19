@@ -41,9 +41,10 @@ under other licenses; those keep their own terms.
       the AOSP test key.
 * external/hexagonrpc (fetched by the local manifest, not vendored here):
       GNU General Public License v3.0, upstream linux-msm/hexagonrpc.
-* Binary files for this device (Huawei .mbn / .jsn / audioreach topology
-  blobs, the SLPI sensor configuration, the Histen audio engine, the microphone
-  array weights, the fingerprint TA and the compiled noise suppression model)
+* Binary files for this device (Huawei .mbn / .jsn firmware blobs, the
+  audioreach audio topology, the SLPI sensor configuration, the Histen audio
+  engine, the microphone array weights, the fingerprint TA and the compiled
+  noise suppression model)
   are NOT contained in this repository. They are in the separate vendor repository
   https://github.com/gaokun3-dev/android_vendor_huawei_gaokun3
   (vendor/huawei/gaokun3), which carries the same third-party components as the
@@ -79,10 +80,7 @@ consequences: section 2 of docs/known-limitations.md
       qcdxkmsuc8280.mbn                       GPU zap shader
       qcadsp8280.mbn, qccdsp8280.mbn,
       qcslpi8280.mbn                          ADSP / CDSP / SLPI firmware
-      audioreach-tplg.bin                     audio topology (also installed a
-                                              second time under another name
-                                              in /vendor/firmware/qcom/sc8280xp/)
-      qcvss8280.mbn                           voice services
+      qcvss8280.mbn                           video codec firmware (Iris / Venus)
       adspr.jsn, adspua.jsn, battmgr.jsn,
       cdspr.jsn                               pd_mapper service tables
   Source: Huawei's Windows driver packages. File list:
@@ -112,6 +110,10 @@ consequences: section 2 of docs/known-limitations.md
   under Google's own terms.
 
 Not affected by the above: the GPU microcode (qcom/a660_sqe.fw,
-qcom/a660_gmu.bin), the Wi-Fi firmware (ath11k/WCN6855/) and the Bluetooth
-firmware (qca/wcnhpbtfw21.tlv, qca/wcnhpnv21g.bin) come from linux-firmware and
+qcom/a660_gmu.bin), the Wi-Fi firmware (ath11k/WCN6855/), the Bluetooth
+firmware (qca/wcnhpbtfw21.tlv, qca/wcnhpnv21g.bin) and the audioreach audio
+topology (derived from linux-firmware's ThinkPad X13s topology
+qcom/sc8280xp/LENOVO/21BX/audioreach-tplg.bin, BSD-3-Clause, installed under
+qcom/sc8280xp/HUAWEI/gaokun3/audioreach-tplg.bin and qcom/sc8280xp/ with local
+four-channel capture and speaker pull-mode edits) come from linux-firmware and
 are redistributed under their own redistributable licenses, as published there.
