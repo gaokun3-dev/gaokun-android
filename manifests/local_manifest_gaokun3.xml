@@ -137,5 +137,5 @@
   -->
   <remove-project name="platform/external/mesa3d" />
   <project path="external/mesa3d" name="gaokun3-dev/mesa"
-           remote="github" revision="de86487ebc56bab89409d7cf655a50f219d565c7" />
+           remote="github" revision="eca2f80c8c9730c2fbcad223376d8cb3b168e7f7" />
 </manifest>
