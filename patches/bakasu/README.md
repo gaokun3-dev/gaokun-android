@@ -1,8 +1,8 @@
 # patches/bakasu/
 
-本目录存放对**BakaSU**（KernelSU的分支，原名ReSukiSU；在[`scripts/kernel-setup-bakasu.sh`](../../scripts/kernel-setup-bakasu.sh)中固定上游提交`903493e7`）的本地补丁。脚本以`git apply`将这些补丁打入`<内核树>/KernelSU/`，因此补丁内的文件路径均相对于BakaSU仓库根目录（`kernel/...`）。
+本目录存放对**BakaSU**（KernelSU的分支，原名ReSukiSU；在[`scripts/kernel-setup-bakasu.sh`](../../scripts/kernel-setup-bakasu.sh)中固定上游版本`v1.0.0`、`5a0e8dd6`）的本地补丁。脚本以`git apply`将这些补丁打入`<内核树>/KernelSU/`，因此补丁内的文件路径均相对于BakaSU仓库根目录（`kernel/...`）。
 
-目前没有本地补丁。此前的4个补丁均已进入BakaSU上游，`903493e7`已包含：
+目前没有本地补丁。此前的4个补丁均已进入BakaSU上游：
 
 | 原补丁 | 说明 | 上游提交 |
 |---|---|---|
@@ -13,4 +13,4 @@
 
 ## 管理器
 
-BakaSU内核的UAPI版本为6，与ReSukiSU v4.2.0-rc3管理器（UAPI 4）不兼容，需要使用对应的BakaSU管理器。管理器的包名仍为`com.resukisu.resukisu`。
+BakaSU内核的UAPI版本为7，需要使用UAPI 7的BakaSU管理器（如`v1.0.0`；与旧版UAPI 6及ReSukiSU v4.2.0-rc3管理器不兼容）。管理器的包名仍为`com.resukisu.resukisu`。
