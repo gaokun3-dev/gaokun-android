@@ -41,7 +41,7 @@
   SpkrLeft DAC Switch = 1, SpkrRight DAC Switch = 1
   ```
 - **数字增益与模拟功放增益分离**：
-  - `WSA_RX0 Digital Volume`与`WSA_RX1 Digital Volume`不得高于`84`（0 dB单位增益），否则满幅信号会在数字域直接硬削顶，产生约−20 dB的三次谐波失真（刺耳破音）。引入动态DRE与WSA静态端口映射（`linux-patches:patches/audio/0002`、`0003`与`linux-patches:patches/dts/0019`）后，`audio-route.sh`将基准数字音量设为**`78`（−6 dB）**（并关闭`VISENSE`；仅旧内核回退至`84`），由[`speakerfx/`](https://github.com/gaokun3-dev/android_device_huawei_gaokun3/blob/lineage-24.0/speakerfx/README.md)与[`effects/`](https://github.com/gaokun3-dev/android_device_huawei_gaokun3/blob/lineage-24.0/effects/README.md)（低音增强 / 华为Histen）按需管理后处理与余量。
+  - `WSA_RX0 Digital Volume`与`WSA_RX1 Digital Volume`不得高于`84`（0 dB单位增益），否则满幅信号会在数字域直接硬削顶，产生约−20 dB的三次谐波失真（刺耳破音）。引入动态DRE与WSA静态端口映射（`linux-patches:patches/audio/0002`、`0003`与`linux-patches:patches/dts/0019`）后，`audio-route.sh`将基准数字音量设为**`78`（−6 dB）**（并关闭`VISENSE`；仅旧内核回退至`84`），由[`speakerfx/`](https://github.com/gaokun3-dev/android_device_huawei_gaokun3/blob/lineage-24.0/speakerfx/README.md)与[`effects/`](https://github.com/gaokun3-dev/android_device_huawei_gaokun3/blob/lineage-24.0/effects/README.md)（默认开启低音增强，可选华为Histen或关闭）管理后处理、余量借用，并配合内置扬声器专属两段式媒体音量曲线（`audio/default_volume_tables.xml`）兼顾日常音质平衡与满格高响度。
   - 响度提升通过WSA8830的模拟功放增益`SpkrLeft/Right PA Volume`实现。根据内核`wsa883x.c`的TLV定义（`0..14`固定为−3 dB，`15..29`每档+1.5 dB），上游机器驱动`sc8280xp.c`原本调用`snd_soc_limit_volume(card, "SpkrLeft PA Volume", 17)`将上限锁在17（0 dB）。`linux-patches:patches/audio/0001`将该上限放宽至23（+9 dB），`audio-route.sh`在运行期将其设为**`21`（+6 dB）**，在不触发数字削顶的前提下获得充足外放音量。
 - **消除启停流爆音（Pop）**：
   - `SpkrLeft BOOST Switch`与`SpkrRight BOOST Switch`控制WSA8830的Boost SoundWire数据端口，与模拟PA增益无关。启用该开关会在每次音频流启动/停止时引发明显的瞬态电流冲击声（Pop），而稳态音量完全不变。因此`audio-route.sh`显式将其保持为`0`（关闭）。
@@ -118,7 +118,7 @@ VA_DEC0 Volume = 112, VA_DEC1 Volume = 112
    - AOSP `StreamAlsa`的采集线程每10 ms从ALSA读取480帧写入容量为3840帧（8块）的`MonoPipe`，但其内部的`OffsetProvider`设置`setpoint = capacity / 2`，将写入速率钳制在平均每11.25 ms一块，导致每8块必然溢出丢弃1块。`crdroid-patches:patches/hardware-interfaces/0003`将采集`MonoPipe`容量翻倍。
    - AOSP `StreamPrimary::transfer`原本对采集流也按墙钟休眠（`sleep`）定拍，而非按ALSA硬件就绪数据驱动，造成开头约171 ms全零静音与124 ms交付延迟。`crdroid-patches:patches/hardware-interfaces/0004`将采集方向的`transfer`改为直接在`mAlsaDeviceProxy->read()`上阻塞等待硬件数据就绪，启动静音降至0 ms、单次交付耗时降至约1 ms。
 
-## 四、低延迟音频播放与音游偏移修复（`crdroid-patches:patches/tinyalsa/0001`、`0002`、`crdroid-patches:patches/hardware-interfaces/0006`、`0008`、`0011`、`0015`、`0017`、`0018`、`linux-patches:patches/audio/0008`、`0015`–`0019`）
+## 四、低延迟音频播放与音游偏移修复（`crdroid-patches:patches/tinyalsa/0001`、`0002`、`crdroid-patches:patches/hardware-interfaces/0006`、`0008`、`0011`、`0015`、`0017`–`0019`、`linux-patches:patches/audio/0008`、`0015`–`0019`）
 
 1. **`tinyalsa`周期与起播阈值重算修复（`crdroid-patches:patches/tinyalsa/0001`、`0002`）**：
    AOSP `libaudiohal@aidl`请求打开`hw:0,1`时传入`period_size=1024, period_count=4`，而内核`q6apm-dai`要求period是固定步长的整数倍（当时为480帧），在`SNDRV_PCM_IOCTL_HW_REFINE`中将`period_size`向上取整为`1440`（`buffer_size=5760`）。然而`external/tinyalsa_new/src/pcm.c`的`pcm_set_config()`仍用修改前的`1024`计算`sw_params.stop_threshold = 4096`。当环形缓冲区剩余帧数达到`5760 - 4096 = 1664`帧时，ALSA立即误判XRUN并中断流，引发持续爆音与断流。`crdroid-patches:patches/tinyalsa/0001`修正`pcm_set_config()`以内核返回的实际`period_size`计算`buffer_size`与默认`sw_params`阈值；`0002`进一步在播放流显式请求满缓冲预填（`start_threshold == period_count * period_size`）且内核向上取整`period_size`时，将`start_threshold`同步缩放到refined `buffer_size`（如写入模式DisplayPort在2 ms块长下由96帧取整至240帧）。
@@ -144,6 +144,8 @@ VA_DEC0 Volume = 112, VA_DEC1 Volume = 112
 7. **拉取模式1 ms步长与2 ms播放块（`linux-patches:patches/audio/0019`、`crdroid-patches:patches/hardware-interfaces/0008`、`0018`、`crdroid-patches:patches/tinyalsa/0002`）**：
    拉取模式下DSP按1 ms粒度读取环形缓冲，`linux-patches:patches/audio/0019`仅对拉取模式播放将`q6apm-dai`的period与缓冲步长降至48帧（1 ms），写入模式与录音维持240帧与480帧。`crdroid-patches:patches/hardware-interfaces/0018`对块长小于20 ms（FastMixer生效）的内置输出不再将块长除以`period_count`（否则48帧步长下会把2–5 ms块误拆小），并在起播前将`start_threshold`设为整环预填以消除短周期起播欠载循环；`tinyalsa/0002`同步保证被内核向上取整的写入模式流按refined `buffer_size`预填。
    `device.mk`将`ro.vendor.audio.primary.out_latency_ms`设为2（96帧），有线耳机（`.0.0`）与扬声器（`.0.1`）均设为4个period（4 × 96帧 = 8 ms环形缓冲，在保留抗抖动余量的同时将按块申请缓冲的低延迟轨缩至2 × 96帧）。扬声器与有线耳机实测在2块客户端缓冲下应用侧输出延迟中位分别为12.4 ms与12.3 ms（较5 ms × 2降低约9.3 ms），声学回环时间戳误差不变；DisplayPort音频在2 ms块长下尚未实测。
+8. **播放钩子延迟上报（`crdroid-patches:patches/hardware-interfaces/0019`）**：
+   `speakerfx`在音频HAL出口引入144帧（3 ms）前瞻限幅缓冲。`crdroid-patches:patches/hardware-interfaces/0019`通过`dlsym()`加载可选符号`playback_hook_latency_frames(void*)`，将启用时的前瞻延迟同步计入`StreamPrimary::transfer()`返回的`latencyMs`与`StreamAlsaBase::refinePlaybackPosition()`上报的硬件呈递帧数（经既有`std::clamp`保持单调非降），使框架延迟估算与时间戳更贴合实际声学输出。
 
 ## 五、蓝牙耳机通话（HFP软件数据通路，`crdroid-patches:patches/hardware-interfaces/0012`）
 
