@@ -15,11 +15,11 @@
 #   bash scripts/game-mode.sh -s <serial> …  # 多设备时指定
 #
 # 做什么：
-#   1. SEC-5 一致性：全部 ro.*.build.fingerprint 尾部 :userdebug/ → :user/，
+#   1. 构建类型一致性：全部 ro.*.build.fingerprint 尾部 :userdebug/ → :user/，
 #      与 ro.build.type=user 对齐（SystemPropertiesDetector 对指纹含 "userdebug"
 #      报 warning，对指纹尾部与 Build.TYPE 漂移再报一条；Bootloader 也查同一漂移）。
 #      ⚠️ Build.FINGERPRINT 常量运行时改不掉（zygote 预加载）；ROM 级对齐见
-#      patches/android/build-make/0001（下次 ROM 构建生效）。
+#      crdroid-patches:patches/build-make/0001（下次 ROM 构建生效）。
 #   2. 删 ro.crdroid.version（SystemPropertiesDetector 对任意非空值直接 danger）。
 #      ro.crdroid.device 别删——find-device.sh 的身份判据。
 #   3. on 额外：development_settings_enabled=0（warning 项）、adb_enabled=0、
@@ -48,7 +48,7 @@ DEV_SCRIPT="$HERE/game-mode-device.sh"
 REMOTE_DIR=/data/local/tmp/gk3-game-mode
 REMOTE_SCRIPT=/data/local/tmp/gk3-game-mode-device.sh
 
-# 打印第 2 行起连续的注释块（不写死行号：加用法行后原来的 '2,38p' 会截断）
+# 打印 shebang 之后连续的注释块（不写死行范围，增删用法行时不必同步修改）
 usage() { awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "$0"; exit 1; }
 
 # ---- 设备选择：-s 指定；否则用第一台 device 状态的（USB/TCP 同机时都行）----

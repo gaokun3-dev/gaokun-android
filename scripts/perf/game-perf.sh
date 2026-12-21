@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PERF-2：游戏性能采样器（只读）。在【宿主机】跑，走 adb；游戏要已经在前台跑着（要用户在场解锁、进固定场景）。
+# 游戏性能采样器（只读）。在【宿主机】跑，走 adb；游戏要已经在前台跑着（要用户在场解锁、进固定场景）。
 #
 #   SER=gaokun3 bash scripts/perf/game-perf.sh [-p 包名] [-t 总秒数] [-i 采样间隔秒] [-o 输出目录]
 #     -p  不给就取当前前台 Activity 的包名
@@ -11,9 +11,9 @@
 # 每一列从哪来（都是只读的 sysfs / dumpsys，2026-10-04 在 1791053208 上逐个核对过路径）：
 #   帧          dumpsys SurfaceFlinger --latency <图层名>：desired / actual present / frame ready 三列（ns），首行是 vsync 周期。
 #               crDroid 16（bp4a）开着 deprecate_frame_tracker ⇒ 数据来自 FrameTimeline 最近 **64 个 SF 合成帧**
-#               （FrameTimeline.h:559），只含已上屏的帧，120 Hz 下约 0.53 秒；旧 FrameTracker 路径才是 127 行、含 0 / INT64_MAX
+#               （FrameTimeline.h 的 kDefaultMaxDisplayFrames），只含已上屏的帧，120 Hz 下约 0.53 秒；旧 FrameTracker 路径才是 127 行、含 0 / INT64_MAX
 #               （两种都按第 2 列 >0 且 <9e18 取，解析不变）。所以两次抓取的间隔必须 < 64 / 刷新率：每轮 sleep 0.2 再加一次 adb
-#               （USB 约 30 ms，TCP 更慢）与宿主机上的 awk / sort。图层计数每 65536 帧回绕一次（Layer.h:444），那一轮会短暂变空、记成 GAP。
+#               （USB 约 30 ms，TCP 更慢）与宿主机上的 awk / sort。图层计数每 65536 帧回绕一次（Layer.h 的 mFrameStatsHistorySize 是 uint16_t），那一轮会短暂变空、记成 GAP。
 #               （10-18 构建机按源码核过，⬜ 上机数一次行数应 ≤ 64。）
 #               按时间戳去重拼接；两次之间没有重叠 = 中间丢了帧，frames.txt 里记一行 GAP，
 #               跨 GAP 的间隔不进帧时间统计（CSV 的 gap 列 = 1 说明这一行的 fps 偏低是采样丢的，不是游戏掉的）。
@@ -24,14 +24,14 @@
 #   CPU         /sys/devices/system/cpu/cpufreq/policy{0,4}/stats/time_in_state（kHz、10 ms 为单位）的增量：
 #               平均频率 = Σf·Δt / ΣΔt，top% = 最高档的 Δt 占比。注意这是【频率驻留】，不是忙闲（idle 也算在当时的频率上）。
 #   GPU         /sys/class/devfreq/3d00000.gpu/trans_stat 每档最后一列 time(ms) 的增量，分母 = 各档 Δt 的合计
-#               （复核 PERF-2：本机 simple_ondemand 几乎只在 270 / 690 两档之间跳，所以要和 fps 一起看）。
+#               （本机 simple_ondemand 几乎只在 270 / 690 两档之间跳，所以要和 fps 一起看）。
 #               msm 没有导出 GPU 忙闲百分比，这里只有频率驻留。
 #   温度        /sys/class/thermal/thermal_zone*：cpu*-thermal 取最大、gpu-thermal、mem-thermal（°C）；内核带板载热敏电阻温区时
-#               （patches/kernel/dts/0031），另记 sys-therm1–4 的最大值（t_board）。降频主要由这四路触发，但各路的降频点不同；没有这些温区时该列为空。
+#               （linux-patches:patches/dts/0031），另记 sys-therm1–4 的最大值（t_board）。降频主要由这四路触发，但各路的降频点不同；没有这些温区时该列为空。
 #   降频        /sys/class/thermal/cooling_device*/cur_state（cpufreq-cpu0 / cpufreq-cpu4 / devfreq-3d00000.gpu），>0 = 温控在压频。
 #   电池        gaokun-ec-battery 的 capacity 与 current_now（µA，原始值，符号以 EC 为准）。
 #
-# 帧率上限要先弄清（复核 PERF-2）：ro.surface_flinger.game_default_frame_rate_override=60 同时
+# 帧率上限要先弄清：ro.surface_flinger.game_default_frame_rate_override=60 同时
 # debug.graphics.game_default_frame_rate.disabled=true —— header.txt 里会记下这两个属性、当前刷新率与图层的 frameRate 投票，
 # 平均 fps 贴着 60 还是 120，要对照它们解读。
 #

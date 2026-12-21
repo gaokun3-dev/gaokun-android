@@ -5,7 +5,7 @@
 #
 # ⚠️ 2026-09-23 三处修正（每一处都让这个循环在当天产出过假阴性）：
 #   1. 写一次 stop 不一定停得下来。sysfs 的 stop 只是给 rproc->power 减一
-#      （remoteproc_core.c:1997），而 init.gaokun3.rc 在【每次】sys.boot_completed=1
+#      （remoteproc_core.c 的 rproc_shutdown()），而 init.gaokun3.rc 在【每次】sys.boot_completed=1
 #      时都对三颗 DSP 写 start —— 已在运行时那只是加一。开机后引用数就是 2，
 #      每做一次 framework 软重启再 +1。所以这里循环写 stop 直到真的 offline。
 #   2. 先停 sensors HAL。它在 SLPI 重启期间不断重试，#37 记过那种 churn 会把
