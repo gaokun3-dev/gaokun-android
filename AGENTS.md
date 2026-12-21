@@ -4,45 +4,17 @@ This repository brings Android (crDroid) to the **Huawei MateBook E Go (`gaokun3
 
 ## 1. Repository Layout & Boundaries
 
-This repository pins the source tree (the local manifest), holds the BakaSU patch queue, the kernel preparation and release scripts, and the user and developer documentation. The Android device tree, the AOSP patch queue and the installers live in their own repositories:
+This repository pins the source tree (the local manifest), holds the kernel preparation and release scripts, and maintains the user and developer documentation. The Android device tree, the patch queues, the boot manager, the installers, and the forked components live in their own repositories:
 
 - Device tree: [android_device_huawei_gaokun3](https://github.com/gaokun3-dev/android_device_huawei_gaokun3), checked out at `device/huawei/gaokun3/` in the source tree and pinned by commit in [`manifests/local_manifest_gaokun3.xml`](manifests/local_manifest_gaokun3.xml) together with the vendor repository ([`docs/dev/vendor-repo.md`](docs/dev/vendor-repo.md)) and gk3boot. Device tree changes go to that repository; the pin here moves with them. It holds the Android device configuration, custom AIDL HALs (camera, sensors, light, LiveDisplay adaptive backlight, thermal, health, fingerprint, USB, boot control, audio hooks/mic array/NPU denoise/speaker effects), `lineage-libperfmgr` power configuration, stylus daemon, Parts settings app, RRO overlays, and SELinux policies.
 - AOSP/crDroid patch queue: [crdroid-patches](https://github.com/gaokun3-dev/crdroid-patches), checked out at `vendor/gaokun3-patches/` and pinned by commit in the local manifest. It holds `patches/<project>/` (any AOSP change outside the device tree goes there as a patch; a new project also needs an entry in `PROJECTS` of its `scripts/crdroid-tree-fixes.py`), the source-tree preparation script `scripts/prepare-tree.sh` and the fetch scripts for untracked build inputs. `crdroid-patches:patches/<project>/<NNNN>` in this repository refers to a patch there.
 - Installers: [installer](https://github.com/gaokun3-dev/installer) holds the Live installer, the Windows installer, their C backend (`gk3l`, `gk3w`), the e2fsprogs patch for the bundled `mke2fs.exe`, and their release workflows; installer releases are published there. Its paths keep the `installer/` prefix (`installer/backend/`, `installer/live/`, …), so such paths in this repository refer to that repository. The install guide (`docs/INSTALL*`) stays here.
-- [`patches/`](patches/README.md): The BakaSU patch queue (`bakasu/`), applied by [`scripts/kernel-setup-bakasu.sh`](scripts/kernel-setup-bakasu.sh).
-- Kernel: the Linux kernel patch queue and its config scripts live in [gaokun3-dev/linux-patches](https://github.com/gaokun3-dev/linux-patches), whose CI publishes replayed trees to [gaokun3-dev/linux](https://github.com/gaokun3-dev/linux). [`scripts/kernel-source.conf`](scripts/kernel-source.conf) pins the tree tag and queue commit this repository builds; [`scripts/kernel-prepare.sh`](scripts/kernel-prepare.sh) fetches the tree, wires in BakaSU, and configures it. Kernel changes go to linux-patches; `linux-patches:patches/<subsystem>/<NNNN>` in this repository refers to a patch there.
+- Graphics & camera forks: [gaokun3-dev/mesa](https://github.com/gaokun3-dev/mesa) and [gaokun3-dev/libcamera](https://github.com/gaokun3-dev/libcamera), pinned by commit in the local manifest (changes to them are commits there).
+- Kernel: the Linux kernel patch queue and its config scripts live in [gaokun3-dev/linux-patches](https://github.com/gaokun3-dev/linux-patches), whose CI publishes replayed trees to [gaokun3-dev/linux](https://github.com/gaokun3-dev/linux). [`scripts/kernel-source.conf`](scripts/kernel-source.conf) pins the tree tag and queue commit this repository builds; [`scripts/kernel-prepare.sh`](scripts/kernel-prepare.sh) fetches the tree, wires in BakaSU (pinned in [`scripts/kernel-setup-bakasu.sh`](scripts/kernel-setup-bakasu.sh)), and configures it. Kernel changes go to linux-patches; `linux-patches:patches/<subsystem>/<NNNN>` in this repository refers to a patch there.
 - Boot manager: the UEFI boot manager `gk3boot.efi` and its `fastboot` executor live in their own repository, [gk3boot](https://github.com/gaokun3-dev/gk3boot): the ROM checks it out at `bootable/gk3boot` and fetches its pinned release (crdroid-patches' `scripts/fetch-gk3boot.py`), and the installer repository uses it as the submodule `installer/backend/third_party/gk3boot`.
 - `refs/` (git-ignored, fetched via `bash scripts/clone-refs.sh`): Read-only reference trees (`linux-gaokun`, `gaokun-buildbot`, `aospm-*`, `lineage-sepolicy`).
 
-## 2. Patch Queue Workflow & Format (`patches/`)
-
-Modifications to BakaSU are maintained as a declarative **patch queue** under [`patches/`](patches/README.md) and applied onto pinned upstream baselines by their consumer scripts. AOSP/crDroid patches live in [crdroid-patches](https://github.com/gaokun3-dev/crdroid-patches) and the e2fsprogs patch in [installer](https://github.com/gaokun3-dev/installer) (their README and AGENTS.md have the same rules). libcamera and Mesa are forks instead, [gaokun3-dev/libcamera](https://github.com/gaokun3-dev/libcamera) and [gaokun3-dev/mesa](https://github.com/gaokun3-dev/mesa), pinned in the local manifest: changes to them are commits there.
-
-### Organization
-
-- **Hierarchy by target tree**: [`patches/bakasu/`](patches/bakasu/README.md): Patches for BakaSU.
-- **Local `0001..NNNN` numbering per leaf directory**: Each leaf directory numbers its patches independently from `0001` (`NNNN-<topic>.patch`). Do not use a global cross-directory number sequence.
-
-### What Belongs in `patches/` and What Does Not
-
-- **Keep**: Active patches applied to the current target baselines, registered in their consumer script and [`patches/README.md`](patches/README.md).
-- **Do NOT commit**:
-  - **Retired, superseded, or already-upstreamed patches**: Delete them directly when upgrading baselines or replacing fixes (Git history preserves them; never create `archive/` or `old/` folders).
-  - **Diagnostic or `printk`/trace probes**: Do not commit one-off debugging or tracing patches to `patches/`.
-  - **Unconsumed WIP snapshots or duplicate mailing-list copies**: Every patch in `patches/` must be wired into a consumer script; do not commit unreferenced work-in-progress patches or separate copies of patches already in the queue.
-
-### Patch Format Guidelines
-
-- **Generate with Git (`git format-patch -N`)**: Never hand-write diff headers or line counts. Always pass `-N` (`--no-numbered`) so `Subject:` uses `[PATCH]` rather than `[PATCH N/M]` series counters (avoiding cross-file churn when adding or removing patches).
-- **Standard English mbox header**:
-  - `From: Name <email>`: Real author identity (never placeholders like `<local>` or `<dev@localhost>`).
-  - `Subject: [PATCH] <subsystem>: <concise summary>` in English.
-  - **Commit message body in English**: Explain the symptom, underlying mechanism or hardware/spec constraint, and why the change is made. Do not include chronological debugging diaries, session logs, or references to deleted/internal planning docs.
-- **Provenance & upstream status trailers**: Immediately before the `---` separator (alongside any `Fixes:` / `Signed-off-by:` trailers), every patch must carry DEP-3 / Yocto trailers:
-  - `Origin: local` | `Origin: backport, <commit / MR / URL>` | `Origin: other, <URL>`
-  - `Upstream-Status: Pending` | `Upstream-Status: Backport [<ref>]` | `Upstream-Status: Inappropriate [<reason>]` (e.g., `[Android-specific]`, `[firmware workaround]`, `[device-specific policy]`)
-
-## 3. Development Workflow & Verification
+## 2. Development Workflow & Verification
 
 - **Read subsystem docs first**: Before modifying a component, read its local `README.md` or the corresponding architecture doc under [`docs/dev/`](docs/dev/) (full index in [`docs/README.md`](docs/README.md), open tasks in [`docs/TODO.md`](docs/TODO.md)).
 - **Verify symbols from source**: Always `grep` this repo or `refs/` for exact kernel `CONFIG_*` names, AOSP properties, HAL interfaces, SELinux types, and file paths; never guess from memory.
@@ -56,12 +28,12 @@ Modifications to BakaSU are maintained as a declarative **patch queue** under [`
   - Documentation links: `python3 -I scripts/check-doc-links.py`
   - On-device release acceptance: `bash scripts/accept.sh` (pass `SER=<serial>` if multiple devices are attached; see [`docs/dev/release-checklist.md`](docs/dev/release-checklist.md))
 
-## 4. Language & Documentation Conventions
+## 3. Language & Documentation Conventions
 
 ### Language
 
 - **Developer communication, developer docs (`docs/dev/`, component `README.md`, `docs/TODO.md`), code comments in our own modules, and repository commit messages**: Simplified Chinese.
-- **Patch headers and descriptions (`patches/**/*.patch`) and runtime log messages (`dmesg` / `logcat`)**: English, following upstream commit format (`Subject: [PATCH] <subsystem>: <summary>` with `Origin:` and `Upstream-Status:` trailers).
+- **Runtime log messages (`dmesg` / `logcat`)**: English.
 - **User-facing documentation (`README*`, `docs/INSTALL*`, `docs/FAQ*`, `docs/known-limitations*`, `docs/relnotes/`)**: Maintained in both English (`.md`) and Simplified Chinese (`.zh-CN.md`).
 - **User-facing UI strings (the installer repository's `installer/*/lib/l10n/*.arb`, the device tree's `parts/res/values*/strings.xml`)**: Maintained in both English and Simplified Chinese.
 - **End-user CLI / script output**: Formal Simplified Chinese (or bilingual where appropriate).

@@ -2,7 +2,7 @@
 # 准备一棵可以直接编译的内核树：
 #   1. 取 kernel-source.conf 固定的 linux-patches 提交到 <内核树>/.linux-patches/（基线与配置脚本在其中）；
 #   2. 取 gaokun3-dev/linux 的标签（该队列提交重放出的树），连同基线以来的提交；
-#   3. 接入 BakaSU（scripts/kernel-setup-bakasu.sh，含 patches/bakasu/）；
+#   3. 接入 BakaSU（scripts/kernel-setup-bakasu.sh）；
 #   4. 给出 <out目录> 时，从 gaokun3_defconfig 起依次运行 LINUX_CONFIG_SCRIPTS 生成 .config。
 #
 #   bash scripts/kernel-prepare.sh <内核树> [<out目录>]

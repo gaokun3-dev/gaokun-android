@@ -6,10 +6,8 @@
 #   bash scripts/kernel-setup-bakasu.sh <内核树> --check    # 只报告状态
 #
 # ★ 为什么不把那一万多行代码 vendored 进本仓：
-#   它是独立上游、GPL-3.0、更新很快。我们只钉一个 commit，
-#   本仓自己的改动一律走 patches/bakasu/*.patch —— 这样"我们改了什么"
-#   永远一眼可见，而不是混在一万多行别人的代码里。BakaSU 的 Kbuild 还要求
-#   KernelSU/ 是带 .git 的完整克隆（用提交数算版本号），vendored 的代码它拒绝编译。
+#   它是独立上游、GPL-3.0、更新很快。我们只钉一个上游 commit；BakaSU 的 Kbuild
+#   还要求 KernelSU/ 是带 .git 的完整克隆（用提交数算版本号），vendored 的代码它拒绝编译。
 #
 # ⚠️ 本机内核是主线 Linux 7.4（gaokun3-dev/linux-patches 重放出的树），不是 Android common kernel。
 #   BakaSU 自带 tools/kernel_compat.mk —— 它【grep 内核源码】来探测每个 API
@@ -29,7 +27,6 @@ set -uo pipefail
 BAKASU_PIN=5a0e8dd6cbfe62690d8060a3c3e98d35fe686eac
 BAKASU_URL=https://github.com/Baka-SU/BakaSU
 
-REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 TREE=${1:-}
 MODE=${2:-apply}
 
@@ -84,27 +81,7 @@ fi
 GOT=$(git -C "$KSU_DIR" rev-parse HEAD)
 [ "$GOT" = "$BAKASU_PIN" ] || { echo "✗ commit 对不上：拿到 $GOT" >&2; exit 1; }
 
-# ---------- 2. 我们自己的修复 ----------
-shopt -s nullglob
-FIXES=("$REPO"/patches/bakasu/*.patch)
-if [ ${#FIXES[@]} -gt 0 ]; then
-    echo "== 应用本仓的 BakaSU 修复（${#FIXES[@]} 个）=="
-    for p in "${FIXES[@]}"; do
-        n=$(basename "$p")
-        if git -C "$KSU_DIR" apply --reverse --check "$p" >/dev/null 2>&1; then
-            echo "  跳过（已打）: $n"; continue
-        fi
-        if git -C "$KSU_DIR" apply "$p" 2>/dev/null; then
-            echo "  ✓ $n"
-        else
-            echo "  ✗ $n 打不上" >&2; exit 1
-        fi
-    done
-else
-    echo "== patches/bakasu/ 是空的 =="
-fi
-
-# ---------- 3. 接进 drivers/ ----------
+# ---------- 2. 接进 drivers/ ----------
 ln -sfn ../KernelSU/kernel "$LINK"
 echo "== drivers/kernelsu -> ../KernelSU/kernel =="
 
@@ -131,7 +108,7 @@ if ! grep -q 'drivers/kernelsu/Kconfig' "$DKCONF"; then
     echo "== drivers/Kconfig 已加 source =="
 fi
 
-# ---------- 4. 体检 ----------
+# ---------- 3. 体检 ----------
 [ -f "$LINK/Kconfig" ] || { echo "✗ 符号链接指过去没有 Kconfig" >&2; exit 1; }
 echo
 status
