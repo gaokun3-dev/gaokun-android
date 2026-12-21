@@ -45,7 +45,7 @@
 #   每版还附一份内核的"对应源码清单"（GPL-2.0 §3，见 gen_kernel_sources）。它要读构建内核的那棵树：
 #     GK3_KTREE  内核树，默认 ~/gk3-kernel-74（编发布内核的那棵，由 scripts/kernel-prepare.sh 准备；
 #                Linux 7.2.9 时代的树只对得上本仓切换到 linux-patches 之前的配方）
-#     GK3_REPO   本仓 checkout，默认本脚本所在的仓库（要它的 scripts/kernel-source.conf、patches/bakasu/ 与 kernel-*.sh）
+#     GK3_REPO   本仓 checkout，默认本脚本所在的仓库（要它的 scripts/kernel-source.conf 与 kernel-*.sh）
 #
 #   ★ 版本属性：
 #     GK3_VERSION  项目版本号（如 0.8.0-alpha）。device.mk 把它写成 vendor 属性
@@ -115,7 +115,7 @@ fi
 # boot.img 里是 GPL-2.0 的内核二进制，而内核在 AOSP 树外编（prebuilt-boot/）。配方分在三处，
 # 都由 scripts/kernel-prepare.sh 取齐：
 #   gaokun3-dev/linux 的标签（gaokun3-dev/linux-patches 补丁队列重放出的树，scripts/kernel-source.conf 固定）·
-#   同一队列提交中的基线与配置脚本 · BakaSU（钉住的提交 + 本仓 patches/bakasu/）。
+#   同一队列提交中的基线与配置脚本 · BakaSU（钉住的上游提交）。
 # 产出放在 $S，随 install/$VER/ 与 GitHub release 一起发：
 #   kernel-source.txt      清单本体：二进制 sha256、基线、内核树标签与提交、BakaSU、配置、重建步骤
 #   kernel-config.txt      从【发布的 boot.img】里抽的 .config（scripts/extract-kconfig.py）——
@@ -135,11 +135,11 @@ kconf() { sed -n "s/^$1=//p" "$REPO/scripts/kernel-source.conf" | tr -d '"'; }
 gen_kernel_sources() {
     local s=$1 txt=$1/kernel-source.txt cfg=$1/kernel-config.txt
     local KS=$REPO/scripts/kernel-setup-bakasu.sh
-    [ -f "$REPO/scripts/kernel-source.conf" ] && [ -f "$KS" ] && [ -d "$REPO/patches/bakasu" ] \
-        || die "源码清单：$REPO 不像本仓 checkout（缺 scripts/kernel-source.conf、kernel-setup-bakasu.sh 或 patches/bakasu/）—— 设 GK3_REPO"
+    [ -f "$REPO/scripts/kernel-source.conf" ] && [ -f "$KS" ] \
+        || die "源码清单：$REPO 不像本仓 checkout（缺 scripts/kernel-source.conf 或 kernel-setup-bakasu.sh）—— 设 GK3_REPO"
     [ -f "$OUT/boot.img" ] || { gpl_bad "没有 boot.img，无从对应"; return 0; }
 
-    local TURL TTAG LPURL LPC CSCRIPTS PIN KURL p
+    local TURL TTAG LPURL LPC CSCRIPTS PIN KURL
     TURL=$(kconf LINUX_TREE_URL); TTAG=$(kconf LINUX_TREE_TAG)
     LPURL=$(kconf LINUX_PATCHES_URL); LPC=$(kconf LINUX_PATCHES_COMMIT); CSCRIPTS=$(kconf LINUX_CONFIG_SCRIPTS)
     PIN=$(sed -n 's/^BAKASU_PIN=\([0-9a-f]\{40\}\).*/\1/p' "$KS")
@@ -173,7 +173,7 @@ PY
 ) || die "源码清单：解析 boot.img 失败"
 
     # ---- 构建树：标签、基线、重放出的提交、BakaSU ----
-    local HEAD="" WANT="" KV="" NB=0 EXTRA="" KH="" KCNT="" KFIX=""
+    local HEAD="" WANT="" KV="" NB=0 EXTRA="" KH="" KCNT=""
     local BASE_TAG="" BASE_COMMIT="" BASE_URL="" LP=$KTREE/.linux-patches
     if git -C "$KTREE" rev-parse -q --verify HEAD >/dev/null 2>&1; then
         HEAD=$(git -C "$KTREE" rev-parse HEAD)
@@ -218,15 +218,9 @@ PY
             KH=$(git -C "$KTREE/KernelSU" rev-parse HEAD 2>/dev/null || true)
             [ "$KH" = "$PIN" ] || gpl_bad "构建树的 KernelSU 在 ${KH:-<无>}，kernel-setup-bakasu.sh 钉的是 $PIN"
             KCNT=$(git -C "$KTREE/KernelSU" rev-list --count HEAD 2>/dev/null || true)
-            for p in "$REPO"/patches/bakasu/*.patch; do
-                [ -f "$p" ] || continue
-                if git -C "$KTREE/KernelSU" apply --reverse --check "$p" >/dev/null 2>&1; then
-                    KFIX+="$(sha256sum "$p" | cut -c1-64)  patches/bakasu/$(basename "$p")  (applied)"$'\n'
-                else
-                    KFIX+="$(sha256sum "$p" | cut -c1-64)  patches/bakasu/$(basename "$p")  (NOT applied in the build tree)"$'\n'
-                    gpl_bad "BakaSU 补丁 $(basename "$p") 不在构建树里"
-                fi
-            done
+            if [ -n "$(git -C "$KTREE/KernelSU" status --porcelain --untracked-files=no 2>/dev/null || true)" ]; then
+                gpl_bad "构建树的 KernelSU 有未提交的改动"
+            fi
         fi
     else
         gpl_bad "$KTREE 不是 git 内核树（设 GK3_KTREE 指向编发布内核的那棵）"
@@ -246,7 +240,7 @@ PY
 
     local RC RDIRTY
     RC=$(git -C "$REPO" rev-parse HEAD 2>/dev/null || echo "<not a git checkout>")
-    RDIRTY=$(git -C "$REPO" status --porcelain -- patches/bakasu scripts/kernel-source.conf \
+    RDIRTY=$(git -C "$REPO" status --porcelain -- scripts/kernel-source.conf \
              scripts/kernel-prepare.sh scripts/kernel-setup-bakasu.sh 2>/dev/null | wc -l | tr -d " " || true)
     # ↑ `|| true`：$REPO 不是 git checkout（如构建机上 git archive 出来的副本）时 git 退 128，pipefail + set -e
     #   会让整个 release.sh 在打包这一步静默退出（2026-10-05 构建 1791138567 实测）。RC 那行已经标了 <not a git checkout>。
@@ -280,7 +274,6 @@ PY
         echo "## 4. BakaSU (KernelSU fork, formerly ReSukiSU; its in-kernel part, kernel/, is GPL-2.0)"
         echo "upstream    $KURL @ $PIN (pinned in scripts/kernel-setup-bakasu.sh)"
         echo "build tree  KernelSU/ HEAD ${KH:-<unknown, or kernel built without KSU>}, rev-list --count ${KCNT:-?} (Kbuild derives the version from it)"
-        [ -z "$KFIX" ] || printf '%s' "$KFIX"
         echo
         echo "## 5. ROM sources (crDroid 17.0)"
         echo "$MAN"
@@ -292,7 +285,7 @@ PY
         echo
         echo "## 6. Rebuilding the kernel"
         echo "  git -C <gaokun-android> checkout $RC"
-        echo "  bash <gaokun-android>/scripts/kernel-prepare.sh linux kout   # tree $TTAG, BakaSU @ ${PIN:0:12} + patches/bakasu/"
+        echo "  bash <gaokun-android>/scripts/kernel-prepare.sh linux kout   # tree $TTAG, BakaSU @ ${PIN:0:12}"
         echo "  cp kernel-config.txt kout/.config"
         echo "  make -C linux ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=\$PWD/kout olddefconfig vmlinuz.efi dtbs"
         echo "  (compiler: see the banner in section 1; where the outputs go: device/huawei/gaokun3/prebuilt-boot/README.md)"
