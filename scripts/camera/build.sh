@@ -3,7 +3,7 @@
 #
 # 用法：bash scripts/camera/build.sh <内核树路径>
 #   内核树用来 `make headers_install`，好让 <linux/media.h> / <linux/videodev2.h> /
-#   <linux/v4l2-subdev.h> 来自【正在用的那个内核】—— 结构体不手抄（M13 的教训）。
+#   <linux/v4l2-subdev.h> 来自【正在用的那个内核】—— 结构体不手抄。
 #
 # 产物：scripts/camera/out/{mediatopo,camtest}
 set -euo pipefail

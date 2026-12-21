@@ -22,15 +22,15 @@ Each entry follows the same format: **Symptom** (what you will run into), **Caus
 * **What to do**:
   * Treat this machine as one whose data anyone holding it can read, and do not keep sensitive material on it.
   * Before selling it, sending it for repair or lending it out, erase your data with "Reinstall Android" in the Live installer; see the [FAQ](FAQ.md#erasing-your-data).
-  * If file-based encryption is added later, getting it will require wiping data and reinstalling; it cannot arrive through a system update.
+  * If file-based encryption is added later, enabling it will require wiping data and reinstalling; it cannot arrive through a system update.
 
-### Root is built into the kernel (KernelSU / ReSukiSU)
-* **Symptom**: the kernel has KernelSU (the ReSukiSU fork) built in. Some banking and payment apps and games with anti-cheat may detect it, warn that the device is at risk, or refuse to run.
-* **Cause**: developing and troubleshooting need root, so release builds keep it. Which apps get root is decided by the ReSukiSU manager: only apps you have approved there get it; without the manager installed, no app can get it.
+### Root is built into the kernel (KernelSU / BakaSU)
+* **Symptom**: the kernel has KernelSU (the BakaSU fork, formerly ReSukiSU) built in. Some banking and payment apps and games with anti-cheat may detect it, warn that the device is at risk, or refuse to run.
+* **Cause**: developing and troubleshooting need root, so release builds keep it. Which apps get root is decided by the BakaSU manager: only apps you have approved there get it; without the manager installed, no app can get it.
 * **What to do**:
   * If you do not need root, do not grant it to any app in the manager.
   * Once you grant root to Shell in the manager, any computer you have authorized for USB or wireless debugging can obtain root via `adb shell su` (release builds do not support `adb root`). Do not grant root to Shell unless you need it, only authorize computers you trust, and disable USB and wireless debugging when not in use.
-  * There is no build without root yet, and the kernel's root support cannot be switched off.
+  * There is no build without root yet, and the kernel's root support cannot be disabled.
   * In smoke tests, *Delta Force* and *Strinova*, which use ACE anti-cheat, run normally, but playing games that use ACE or other anti-cheat frameworks still carries a risk of account bans; banking and payment apps have not been tested systematically yet, and feedback is welcome.
 
 ### SELinux is enforcing; hand-partitioned disks may need their EFI partition renamed
@@ -38,7 +38,7 @@ Each entry follows the same format: **Symptom** (what you will run into), **Caus
 * **Cause**: the system runs with SELinux in enforcing mode, which serves as the second layer of Android's app sandbox. The policy only lets the update and boot control components open the EFI partition by these two names: `esp` is the name the installer gives it when erasing the whole disk, and `EFI system partition` is the name Windows gives it, which is what dual boot uses.
 * **What to do**:
   * If your EFI partition has a different name, rename it once from any Linux (for example the Live installer's terminal: press Ctrl+Alt+F2 and log in as root, no password needed): `sgdisk -c <N>:esp /dev/nvme0n1`, where N is the EFI partition's number. UEFI only looks at the partition type, so renaming has no side effects.
-  * If something fails due to a permission denial, please report it, grant root to Shell in the ReSukiSU manager, and attach the output of `adb shell su -c dmesg | grep avc`.
+  * If something fails due to a permission denial, please report it, grant root to Shell in the BakaSU manager, and attach the output of `adb shell su -c dmesg | grep avc`.
 
 ### The boot chain is unlocked, and system partitions are not verified
 * **Symptom**: nothing checks at boot whether the system has been modified, and Play Integrity cannot pass (see "Not Google-certified" below).
@@ -46,15 +46,15 @@ Each entry follows the same format: **Symptom** (what you will run into), **Caus
 * **What to do**: there is no way around it; it is the precondition for running Android on this machine.
 
 ### Apps are told a kernel version that is not the real one
-* **Symptom**: by default, regular apps read a spoofed kernel version (`6.6.30-android15-8-g0a4d3c12b3`, formatted after Android 15's common kernel), while the system actually runs mainline Linux 7.2.9 with this project's patches. The kernel version shown in Settings and `uname -r` in `adb shell` both report the real version.
+* **Symptom**: by default, regular apps read a spoofed kernel version (`6.6.30-android15-8-g0a4d3c12b3`, formatted after Android 15's common kernel), while the system actually runs mainline Linux 7.4 with this project's patches. The kernel version shown in Settings and `uname -r` in `adb shell` both report the real version.
 * **Cause**: some apps' environment checks only accept the version numbers of Android's common kernels. Only the version string read by non-system apps is changed; the kernel itself, its build-time version and module checks are untouched. This is a deliberate disguise, which is why it is listed here.
-* **What to do**: you can turn it off or change it under Settings → System → Kernel version spoofing (or MateBook E Go settings); changes take effect after a restart. Please do not use "Install" or LKM patching in the ReSukiSU manager: ReSukiSU is already built into this kernel.
+* **What to do**: you can disable or change it under Settings → System → Kernel version spoofing (or MateBook E Go settings); changes take effect after a restart. Please do not use "Install" or LKM patching in the BakaSU manager: BakaSU is already built into this kernel.
 
 ## 2. Unsupported or incomplete features
 
 ### "Erase all data" in Settings has not been tested
-* **Symptom**: "Erase all data (factory reset)" in Settings is carried out by fastboot mode after a restart, but this has not been tested on a real machine, so there is no guarantee that your data is fully erased.
-* **Cause**: this feature normally relies on Android recovery, which cannot start on this machine, so fastboot mode in the boot menu carries it out instead.
+* **Symptom**: "Erase all data (factory reset)" in Settings is carried out by Android recovery after a restart, but this has not been tested on a real machine, so there is no guarantee that your data is fully erased.
+* **Cause**: Android recovery previously could not start on this machine. It is now installed together with the boot image and started by the boot manager when needed; this combination has not been tested on a real machine yet.
 * **What to do**: erase your data with "Reinstall Android" in the Live installer, which wipes user data by default; see the [FAQ](FAQ.md#erasing-your-data).
 
 ### File transfer over USB: no prompt, and USB 2.0 speed only
@@ -111,7 +111,7 @@ Each entry follows the same format: **Symptom** (what you will run into), **Caus
   * A video played full screen from the left-hand page, or in a full-screen mode that does not switch to landscape, stays within its side of the screen.
   * When an app requests a permission, the permission dialog may be partly covered by the right-hand page.
 * **Cause**: the split layouts come with the apps, and WeChat opens chats on the right only on devices it recognizes. A side is expanded to the full screen only when the right-hand page switches to landscape.
-* **What to do**: in apps whose divider can be dragged to the edge of the screen, drag it there to show one page in full screen. Otherwise turn off the switch for the app.
+* **What to do**: in apps whose divider can be dragged to the edge of the screen, drag it there to show one page in full screen. Otherwise disable the option for the app.
 
 ### Wi-Fi Direct limitations
 * **Symptom**:
@@ -119,7 +119,7 @@ Each entry follows the same format: **Symptom** (what you will run into), **Caus
   * In some countries and regions, groups created by the tablet cannot use the 5 GHz band, which may lower the speed.
   * After the tablet restarts, other devices may not be able to reconnect using a group they saved earlier; this has not been tested yet.
 * **Cause**: the system does not yet support the hotspot and Wi-Fi Direct at the same time. In some countries and regions, the Wi-Fi firmware does not allow the tablet to start its own network on 5 GHz channels. The tablet's Wi-Fi Direct device address changes at every startup.
-* **What to do**: turn off the hotspot before using Wi-Fi Direct. If another device cannot reconnect after the tablet restarts, delete the saved group on that device and connect again.
+* **What to do**: disable the hotspot before using Wi-Fi Direct. If another device cannot reconnect after the tablet restarts, delete the saved group on that device and connect again.
 
 ### Hardware this machine does not have
 * **Mobile network and SIM card**: this machine has no modem.
@@ -137,9 +137,9 @@ The following are bugs, not trade-offs; they will be removed from this list once
 ### Some Unreal Engine games only use OpenGL ES, or exit at startup
 * **Symptom**: some games built with Unreal Engine only use OpenGL ES; games that ship only Vulkan shaders, such as *Infinity Nikki*, exit at startup with "Game files required to initialize the global shader and cooked content are most likely missing".
 * **Cause**: these games use Vulkan only when they detect a Qualcomm GPU driver. OpenGL ES on this device is provided by ANGLE, whose version information contains no Qualcomm driver version.
-* **What to do**: turn on the switch for the game in Settings → System → GPU driver compatibility (also accessible from MateBook E Go settings), then restart the game. Do not turn it on for browsers, or some WebGL pages will not display correctly.
+* **What to do**: enable the option for the game in Settings → System → GPU driver compatibility (also accessible from MateBook E Go settings), then restart the game. Do not enable it for browsers, or some WebGL pages will not display correctly.
 
 ### The Chinese input method has to be turned on once
 * **Symptom**: the default keyboard does not support Chinese.
 * **Cause**: the Chinese input method fcitx5 (with Pinyin, Shuangpin and Wubi) is preinstalled, but it is not set as the default.
-* **What to do**: turn on Fcitx5 in Settings → System → Keyboard → On-screen keyboard, then switch to it. Update it later from fcitx5-android's GitHub release page; the F-Droid build has a different signature and cannot be installed over it. How to switch between Chinese and English on the physical keyboard has not been documented yet.
+* **What to do**: enable Fcitx5 in Settings → System → Keyboard → On-screen keyboard, then switch to it. Update it later from fcitx5-android's GitHub release page; the F-Droid build has a different signature and cannot be installed over it. How to switch between Chinese and English on the physical keyboard has not been documented yet.

@@ -18,7 +18,7 @@ gaokun-android是一个业余开源项目，目前由两名活跃贡献者维护
 - 问题的具体表现与复现步骤
 - 对应的系统或内核日志
 
-如果你身边有电脑并开启了adb，也可以直接将仓库根目录下的[issues.md](issues.md)交给AI编程助手，由它按只读流程收集日志、核对已知问题并生成完整的报告草稿。
+如果你身边有电脑并开启了adb，也可以直接将仓库根目录下的[issues.md](issues.md)交给AI编程助手，由它按只读流程收集日志、对照已知问题并生成完整的报告草稿。
 
 提交前请先查看[已知限制](docs/known-limitations.zh-CN.md)和已有的issue，避免重复提交；缺少基本版本信息与日志、无法定位的报告可能会被直接关闭。
 
@@ -38,8 +38,16 @@ gaokun-android是一个业余开源项目，目前由两名活跃贡献者维护
 
 ### 内核补丁
 
-- 内核补丁位于[`patches/kernel/`](patches/README.md)，请遵循Linux内核的[编码风格](https://www.kernel.org/doc/html/latest/process/coding-style.html)和提交信息格式（`子系统: 简短英文描述`），并按[`patches/README.md`](patches/README.md)附上`Origin:`与`Upstream-Status:`标签。
-- 适合合入主线的通用修复在[`patches/`](patches/README.md)中标有`Upstream-Status: Pending`。如果你希望协助将某个补丁推向上游主线，欢迎在issue或PR中告知。
+- 内核补丁不在本仓库，请向[gaokun3-dev/linux-patches](https://github.com/gaokun3-dev/linux-patches)提交PR。请遵循Linux内核的[编码风格](https://www.kernel.org/doc/html/latest/process/coding-style.html)和提交信息格式（`子系统: 简短英文描述`），并按该仓库`AGENTS.md`的要求附上`Origin:`与`Upstream-Status:`标签。本仓库只在[`scripts/kernel-source.conf`](scripts/kernel-source.conf)中固定所用的内核树。
+- 适合合入主线的通用修复在linux-patches中标有`Upstream-Status: Pending`。如果你希望协助将某个补丁推向上游主线，欢迎在issue或PR中告知。
+
+### AOSP补丁
+
+- 设备树之外的AOSP与crDroid项目的改动以补丁形式存放在[gaokun3-dev/crdroid-patches](https://github.com/gaokun3-dev/crdroid-patches)，请向该仓库提交PR。补丁格式与编号规范见该仓库的README。
+
+### 安装器
+
+- Live安装器与Windows安装器在[gaokun3-dev/installer](https://github.com/gaokun3-dev/installer)，请向该仓库提交PR。界面文字须同时提供中文与英文，规范见该仓库的AGENTS.md。
 
 ## 许可
 

@@ -1,6 +1,6 @@
-# 自己构建
+# 从源码构建
 
-这份文档写给想自己编译系统的人；只想安装的话，看[INSTALL.zh-CN.md](INSTALL.zh-CN.md)。
+本文面向希望自行编译系统的开发者；如仅需安装系统，请参见[INSTALL.zh-CN.md](INSTALL.zh-CN.md)。
 
 需要一台Linux构建主机，建议至少64 GB内存（AOSP官方建议）、约400 GB可用磁盘空间。
 
@@ -9,21 +9,18 @@ repo init -u https://github.com/crdroidandroid/android.git -b 17.0 --git-lfs
 mkdir -p .repo/local_manifests
 cp <本仓库>/manifests/local_manifest_gaokun3.xml .repo/local_manifests/
 repo sync -c -j"$(nproc)"
-
-cp -a <本仓库>/device/huawei/gaokun3 device/huawei/gaokun3
-cp -a <本仓库>/tools/gk3boot/core device/huawei/gaokun3/gk3core
-python3 <本仓库>/scripts/crdroid-tree-fixes.py .   # 打入patches/android/下的补丁，见下文
-bash <本仓库>/scripts/mesa-a17/regen.sh external/mesa3d --allow-crdroid-tree --tree .   # 见docs/dev/mesa-a17.md
-bash <本仓库>/scripts/camera/setup-libcamera-tree.sh . <上游libcamera仓库>   # 见patches/libcamera/README.md
+bash vendor/gaokun3-patches/scripts/prepare-tree.sh . --manifest <本仓库>/manifests/local_manifest_gaokun3.xml   # 每次repo sync之后运行，见下文
+# 编译内核并放入device/huawei/gaokun3/prebuilt-boot/，见文末
 source build/envsetup.sh
 lunch lineage_gaokun3-cp2a-userdebug
 m bacon superimage
 ```
 
-* `crdroid-tree-fixes.py`把[`patches/android/`](../patches/README.md)下的补丁应用到对应的项目。项目已是“清单版本＋全部补丁”时不做改动；否则先恢复到清单版本，再按编号重新应用补丁，**这些项目中的本地改动与未跟踪文件会被清除，HEAD回到清单版本，本地提交不再参与构建**。每次`repo sync`之后都要执行；`repo sync`因本地改动无法检出某个项目时，执行一次本脚本即可把它恢复到清单版本。
-* `bacon`和`superimage`要在**同一次**`m`里编：分两次会得到两个构建戳，OTA包和`super.img`互不相认（[`scripts/release.sh`](../scripts/release.sh)）。
-* 编**`userdebug`**，不要编`user`：`gaokun3_hangdump`的SELinux规则（[`sepolicy/gaokun3_scripts.te`](../device/huawei/gaokun3/sepolicy/gaokun3_scripts.te)）依赖`userdebug_or_eng`豁免，`user`变体尚未验证。
-* 默认编出来的是**发布构建**（变体仍是`userdebug`）：adb默认关、要用户自己打开，每台电脑都要授权；不监听TCP 5555；`ro.debuggable`为0；镜像里没有adb公钥。`GAOKUN3_DEV_BUILD=1 m bacon superimage`编出的是**开发构建**，带着以前那几样开发便利（adb免授权、TCP 5555、`ro.debuggable=1`、烤进你的公钥）——绝不要拿它发布。开关在[`lineage_gaokun3.mk`](../device/huawei/gaokun3/lineage_gaokun3.mk)，v0.7.1-alpha之后才有。
-* 有几样构建输入**不在**本仓库里，各目录的README写了怎么准备：`firmware/`（华为固件，从你自己的机器上取；另需对其中的Wi-Fi `board-2.bin`运行一次[`scripts/wifi/ath11k-board-alias.py`](../scripts/wifi/ath11k-board-alias.py)，缺了构建会失败——[`firmware/README.md`](../device/huawei/gaokun3/firmware/README.md)）、`hexagonrpcd-root/`（传感器DSP用的文件）、`prebuilt-boot/`（内核，见下）、`prebuilt-gk3boot/`（统一启动入口`gk3boot.efi`、`version`及可选`fastboot.img`；缺了构建照样通过，只是不带统一启动入口与fastboot——[`prebuilt-gk3boot/README.md`](../device/huawei/gaokun3/prebuilt-gk3boot/README.md)）、`prebuilt-apps/fcitx5/`（预装中文输入法APK；缺了构建照样通过，只是不预装fcitx5——[`prebuilt-apps/fcitx5/README.md`](../device/huawei/gaokun3/prebuilt-apps/fcitx5/README.md)）、`effects/prebuilt/`（华为Histen音效库；缺了构建照样通过，开源低音增强`speakerfx`仍可用，仅失去Histen音效——[`effects/README.md`](../device/huawei/gaokun3/effects/README.md)）、`micarray/prebuilt/`（麦克风阵列系数文件，另需对固件里的`audioreach-tplg.bin`跑一次`tplg-four-channel-capture.py`；缺了构建照样通过，阵列不接管录音——[`micarray/README.md`](../device/huawei/gaokun3/micarray/README.md)）、`denoise/prebuilt/`（由[`scripts/fetch-denoise-blobs.py`](../scripts/fetch-denoise-blobs.py)拉取高通QNN运行库与CDSP外壳，缺了构建会失败——[`denoise/README.md`](../device/huawei/gaokun3/denoise/README.md)）、`firmware/fingerpr.mbn`与`firmware/gaokun3-goodix-cfg.bin`（指纹TA与Goodix配置模板，缺了构建会失败——[`firmware/README.md`](../device/huawei/gaokun3/firmware/README.md)第四节）。开发构建还要`adb_keys`（你自己的adb公钥：`cp ~/.android/adbkey.pub device/huawei/gaokun3/adb_keys`）；发布构建不用它。
+* local manifest按提交钉住AOSP补丁队列与准备脚本[`crdroid-patches`](https://github.com/gaokun3-dev/crdroid-patches)（同步至`vendor/gaokun3-patches`）、设备树[`android_device_huawei_gaokun3`](https://github.com/gaokun3-dev/android_device_huawei_gaokun3)（同步至`device/huawei/gaokun3`）、vendor仓库[`android_vendor_huawei_gaokun3`](https://github.com/gaokun3-dev/android_vendor_huawei_gaokun3)（二进制文件，同步至`vendor/huawei/gaokun3`；做法与各文件的来源见[`docs/dev/vendor-repo.md`](dev/vendor-repo.md)）、统一启动入口[gk3boot](https://github.com/gaokun3-dev/gk3boot)（同步至`bootable/gk3boot`）、[libcamera](https://github.com/gaokun3-dev/libcamera)（上游libcamera加上本项目的提交与Soong构建文件，替换AOSP的`external/libcamera`）与[Mesa](https://github.com/gaokun3-dev/mesa)（上游Mesa加上本项目的提交与生成的`Android.bp`，替换AOSP的`external/mesa3d`）。更新本仓库后，重新复制local manifest并执行`repo sync`。`external/libcamera`与`external/mesa3d`原先是AOSP的项目，已有的源码树第一次同步时须执行`repo sync -c --force-sync external/libcamera external/mesa3d`。
+* 准备脚本`scripts/prepare-tree.sh`位于crdroid-patches仓库，须运行源码树中`vendor/gaokun3-patches`的这一份。它核对上述项目在钉住的提交上且没有改动，下载并校验不纳入版本控制的构建输入：统一启动入口`gk3boot-stage1.efi`与`gk3boot.efi`（按设备树中的`prebuilt-gk3boot/gk3boot.lock`）、预装中文输入法fcitx5-android、预装互传应用CatShare与降噪服务所需的高通QNN运行库和CDSP外壳；随后应用该仓库`patches/`下的补丁。`--manifest`先核对源码树中的local manifest与本仓库的相同，以免更新本仓库后忘记复制，按旧的钉住版本准备源码树。各步骤与补丁一览见该仓库的[README](https://github.com/gaokun3-dev/crdroid-patches/blob/lineage-24.0/README.md)。
+* 补丁打在各项目的清单版本上。项目已是“清单版本＋全部补丁”时不做改动；否则先恢复至清单版本，再按编号重新应用补丁，**这些项目中的本地改动与未跟踪文件会被清除，HEAD回到清单版本，本地提交不再参与构建**。`repo sync`因本地改动无法检出某个项目时，运行一次准备脚本即可将其恢复至清单版本。
+* `bacon`与`superimage`必须在**同一次**`m`命令中同时构建：分两次构建会生成不同的构建时间戳，导致OTA更新包与`super.img`无法匹配（[`scripts/release.sh`](../scripts/release.sh)）。
+* 请构建`userdebug`变体，不要构建`user`变体：`gaokun3_hangdump`的SELinux规则（[`sepolicy/gaokun3_scripts.te`](https://github.com/gaokun3-dev/android_device_huawei_gaokun3/blob/lineage-24.0/sepolicy/gaokun3_scripts.te)）依赖`userdebug_or_eng`豁免，`user`变体尚未验证。
+* 默认构建产物为**发布构建**（变体仍为`userdebug`）：adb默认关闭，需用户手动开启，每台电脑均需授权；不监听TCP 5555；`ro.debuggable`为0；镜像中不包含adb公钥。`GAOKUN3_DEV_BUILD=1 m bacon superimage`构建的是**开发构建**，启用了若干开发便利配置（adb免授权、监听TCP 5555、`ro.debuggable=1`、内置你的公钥）——切勿用于对外发布。相关开关位于[`lineage_gaokun3.mk`](https://github.com/gaokun3-dev/android_device_huawei_gaokun3/blob/lineage-24.0/lineage_gaokun3.mk)，自v0.7.1-alpha起引入。开发构建还需提供`adb_keys`（你的adb公钥：`cp ~/.android/adbkey.pub device/huawei/gaokun3/adb_keys`），并在运行准备脚本时同样设置`GAOKUN3_DEV_BUILD=1`以便检查；发布构建不使用该文件。
 
-内核单独构建，分几层：主线**v7.2.9** stable（1.0.0-rc.1起；之前是v7.2-rc2），上面是[`linux-gaokun-buildbot`](https://github.com/KawaiiHachimi/linux-gaokun-buildbot)的补丁，再打本仓[`patches/`](../patches/)里的补丁（`scripts/kernel-apply-patches.sh <内核树>`，幂等）和ReSukiSU（`scripts/kernel-setup-resukisu.sh <内核树>`）。构建机需安装`pahole`（`dwarves` ≥ 1.22）和`libelf-dev`，以生成`CONFIG_DEBUG_INFO_BTF`所需的BTF调试信息。某一版内核到底用了哪些源码，看那一版release附件里的`kernel-source.txt`（v0.7.1-alpha发布时还没有这个附件，见[`docs/relnotes/v0.7.1-alpha-sources.md`](relnotes/v0.7.1-alpha-sources.md)）。`scripts/clone-refs.sh`拉的是buildbot的`main`分支，只供参考，不代表发版用的就是它。Android相关的配置断言在[`scripts/kernel-config-android.sh`](../scripts/kernel-config-android.sh)；`vmlinuz.efi`与DTB怎么编、放哪里，见[`prebuilt-boot/README.md`](../device/huawei/gaokun3/prebuilt-boot/README.md)。
+内核需单独构建。内核树由[gaokun3-dev/linux-patches](https://github.com/gaokun3-dev/linux-patches)的补丁队列重放到主线Linux 7.4上得到，发布在[gaokun3-dev/linux](https://github.com/gaokun3-dev/linux)；本仓库在[`scripts/kernel-source.conf`](../scripts/kernel-source.conf)中固定所用的标签。运行`bash <本仓库>/scripts/kernel-prepare.sh <内核树> <out目录>`即可取得该标签、接入BakaSU（在[`scripts/kernel-setup-bakasu.sh`](../scripts/kernel-setup-bakasu.sh)中固定上游提交）并按linux-patches的配置脚本生成`.config`，配置脚本同时断言Android所需的选项。构建主机需安装Rust工具链（`rustc`、`bindgen`与`rust-src`，7.4的binder只有Rust实现）、`pahole`（`dwarves` ≥ 1.24，开启BTF时Rust需要该版本）和`libelf-dev`。各版本内核使用的具体源码见对应版本Release附件中的`kernel-source.txt`（v0.7.1-alpha发布时未附带该文件，详见[`docs/relnotes/v0.7.1-alpha-sources.md`](relnotes/v0.7.1-alpha-sources.md)）。`vmlinuz.efi`与DTB的编译方式及存放路径见[`prebuilt-boot/README.md`](https://github.com/gaokun3-dev/android_device_huawei_gaokun3/blob/lineage-24.0/prebuilt-boot/README.md)；内核放入后再次运行准备脚本，可检查DTB数量、指纹驱动是否已开启，以及内核是否带扬声器与有线耳机拉取模式所需的补丁。

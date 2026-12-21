@@ -10,7 +10,7 @@
 #  2. ★ 清单的 `timestamp` 必须【等于】该构建的 `ro.build.date.utc`。
 #     `createjson.sh` 有时填的是打包时刻；那会让装上此版本后 Updater
 #     **永远显示"有更新"**，而那正是同一个版本。
-#     判据在 `UpdatesRepository.kt:113-115`（`==` 视为当前、`<` 视为更旧）。
+#     判据在 Updater 的 `UpdatesRepository.kt` 的 `filterUpdates()`（`==` 视为当前、`<` 视为更旧）。
 #  3. ★ 顺序：产物先传，清单最后传。否则中间状态的清单会指向不存在的文件。
 #
 # 还有两条不是断言但同样致命的，写在这里免得再犯：
@@ -24,7 +24,7 @@
 #   R2_ENDPOINT=... R2_ACCESS_KEY_ID=... R2_SECRET_ACCESS_KEY=... \
 #   GK3_VERSION=<版本号> [GK3_ACCEPT_REPORT=<report.txt>] \
 #     scripts/release.sh [--dry-run] [--stage-only] [--no-build]
-#   （两个 GK3_* 变量见下面 REL-5 / REL-6 两段）
+#   （两个 GK3_* 变量见下面"版本属性"与"验收闸门"两段）
 #
 #   --dry-run     只构建与校验，不上传
 #   --stage-only  产物传到 staging/<ver>/ 而【不更新】ota/gaokun3.json。
@@ -37,20 +37,20 @@
 #                 （2026-08-21 亲自踩过：我在设备上验了 1787246871，
 #                   然后跑 release.sh 又构建了一次，staging 里成了 1787247612。）
 #
-#   ★ 构建出来默认就是【发布构建】（B1，2026-10-04）：adb 要授权、ro.debuggable=0、
+#   ★ 构建出来默认就是【发布构建】：adb 要授权、ro.debuggable=0、
 #     不开 TCP adb、镜像里没有开发者公钥。环境里 GAOKUN3_DEV_BUILD=1 才是开发构建
 #     （见 device/huawei/gaokun3/lineage_gaokun3.mk），它只能 --stage-only：
 #         GAOKUN3_DEV_BUILD=1 scripts/release.sh --dry-run --stage-only
 #     第 2 步对产物逐条断言（--stage-only 只报不拦，与 allow_suspend 那条同一个规矩）。
 #   每版还附一份内核的"对应源码清单"（GPL-2.0 §3，见 gen_kernel_sources）。它要读构建内核的那棵树：
-#     GK3_KTREE  内核树，默认 ~/gk3-kernel-72y（编发布内核的那棵，v7.2.9 基线，SEC-9 2026-10-05 起；
-#                v7.2-rc2 的旧树 ~/gk3-kernel-iris 只对得上本仓 c1062f2 及以前的配方）
-#     GK3_REPO   本仓 checkout，默认本脚本所在的仓库（要它的 patches/ 与 kernel-*.sh）
+#     GK3_KTREE  内核树，默认 ~/gk3-kernel-74（编发布内核的那棵，由 scripts/kernel-prepare.sh 准备；
+#                Linux 7.2.9 时代的树只对得上本仓切换到 linux-patches 之前的配方）
+#     GK3_REPO   本仓 checkout，默认本脚本所在的仓库（要它的 scripts/kernel-source.conf 与 kernel-*.sh）
 #
-#   ★ REL-5 版本属性（2026-10-05）：
+#   ★ 版本属性：
 #     GK3_VERSION  项目版本号（如 0.8.0-alpha）。device.mk 把它写成 vendor 属性
 #                  ro.vendor.gaokun3.version（PRODUCT_VENDOR_PROPERTIES；ro.vendor. 前缀在 vendor 允许
-#                  清单里，refs/lineage-sepolicy/build/soong/selinux_contexts.go:377）。
+#                  清单里，system/sepolicy 的 build/soong/selinux_contexts.go 中 checkVendorPropertyNamespace()）。
 #                  第 2 步断言 vendor/build.prop 里那一行 = 这个值（--stage-only 只警告）。
 #                  非 --stage-only（含 --dry-run）必须设：属性是【构建时】烤进去的，
 #                  所以构建候选版时和用 --no-build 发它时要设【同一个】GK3_VERSION。
@@ -58,15 +58,15 @@
 #                  ⚠️ 环境变量能否传进 Kati 的产品配置【待构建机核实】—— 与 GAOKUN3_DEV_BUILD 是同一个问题
 #                  （见 docs/dev/release-checklist.md）。
 #
-#   ★ REL-6 / G11 验收闸门（2026-10-05）：正式发版前必须有【这个戳】的 A 档验收报告且全过。
+#   ★ 验收闸门：正式发版前必须有【这个戳】的 accept.sh 验收报告且全过。
 #     GK3_ACCEPT_REPORT  scripts/accept.sh 写的 report.txt 的路径。
 #                  ⚠️ 为什么要手动 scp：accept.sh 在【维护者的 Mac】上跑（它走 adb 连设备），报告写在那边的
-#                  out/accept/<戳>-<时间>/report.txt（accept.sh:49-51）；本脚本在【构建机】上跑。两台机器，
+#                  out/accept/<戳>-<时间>/report.txt（accept.sh 开头的 OUT、REPORT）；本脚本在【构建机】上跑。两台机器，
 #                  报告不会自己过来。做法：scp out/accept/<戳>-<时间>/report.txt 构建机:… 再设这个变量。
 #                  没设时退而找 $GK3_REPO/out/accept/<本版戳>-*/report.txt 里最新的一份（目录名按时间排序）。
-#     判据全按 accept.sh 的实际输出：① 第一行含 profile=release 且不含"只读"（:75）；
-#     ② 有一行恰好是 "  [PASS] A1 ro.build.date.utc = <本版戳>"（:73、:81；没给 --stamp 跑出来的那一行
-#     后面带"（没给 --stamp，只记录）"，不算）；③ 最后一条"═══ 汇总："行含"FAIL 0 "、不含"中断（adb 掉线）"（:65、:340）。
+#     判据全按 accept.sh 的实际输出：① 第一行含 profile=release 且不含"只读"（开头 say 打出的标题行）；
+#     ② 有一行恰好是 "  [PASS] A1 ro.build.date.utc = <本版戳>"（chk 与 A1 那一项；没给 --stamp 跑出来的那一行
+#     后面带"（没给 --stamp，只记录）"，不算）；③ 最后一条"═══ 汇总："行含"FAIL 0 "、不含"中断（adb 掉线）"（lost() 与末尾的汇总）。
 #     拦不拦：只有真要往 ota/ 发的那一次（不带 --dry-run、不带 --stage-only）拦；
 #     --dry-run 与 --stage-only 只警告 —— 候选版就是用 --dry-run 构建出来的，那时它的戳刚生成、
 #     不可能已经有验收报告；验完再用 --no-build（可先加 --dry-run 彩排一遍看警告）发。
@@ -74,7 +74,7 @@
 #   ★ R2 滚动清理（2026-10-11）：上传完自动跑 scripts/r2-prune.py --go（--stage-only 只滚 staging）。
 #     正式版留当前 + 前两版、staging 留最新 2 组、installer 留最新 2 个，最新发布页引用的另外保留。GK3_R2_PRUNE=0 跳过。
 #
-#   ★ REL-13 同名覆盖闸门（2026-10-05）：正式上传前，builds/<zip> 与 install/<ver>/ 的三个载荷若在 R2 上
+#   ★ 同名覆盖闸门：正式上传前，builds/<zip> 与 install/<ver>/ 的三个载荷若在 R2 上
 #     已存在且字节不同（同一天的另一版已经发过 —— OTA 包名只含日期）就停下、一个都不传。
 #     GK3_R2_OVERWRITE=1 才照样覆盖（撤回坏包之类，对外可见，先想清楚）。用的是 scripts/r2-upload.py --check。
 
@@ -82,11 +82,11 @@ set -euo pipefail
 
 # 要在 cd 到 ANDROID_BUILD_TOP 之前算：BASH_SOURCE 可能是相对路径
 REPO=${GK3_REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
-KTREE=${GK3_KTREE:-$HOME/gk3-kernel-72y}
+KTREE=${GK3_KTREE:-$HOME/gk3-kernel-74}
 
 BUCKET=${BUCKET:-gaokun-android}
 HOST=${HOST:-https://ota.072172.xyz}
-# ★ REL-13（2026-10-05）：默认改用本仓的 scripts/r2-upload.py（第 4 步前要用它新加的 --check）。
+# ★ 默认用本仓的 scripts/r2-upload.py（第 4 步前要用它新加的 --check）。
 #   原来默认是构建机上的 ~/r2-upload.py —— 一份不入库的拷贝，没有 --check：拿旧拷贝跑 --check 会把
 #   "--check" 当成桶名去 PUT，报错退出（不会误传，但会拦下发版）。要用别的拷贝就显式设 UPLOAD。
 UPLOAD=${UPLOAD:-$REPO/scripts/r2-upload.py}
@@ -107,51 +107,45 @@ ok()  { echo "✓ $*"; }
 if [ "$NO_BUILD" = 0 ] && [ "${GAOKUN3_DEV_BUILD:-}" = 1 ] && [ "$STAGE_ONLY" = 0 ]; then
     die "GAOKUN3_DEV_BUILD=1 是开发构建（adb 免授权 / TCP 5555 / 开发者公钥），只能 --stage-only"
 fi
-# REL-5：版本号要在构建时就进 vendor/build.prop —— 构建前拦，免得白等一次构建（第 2 步还会对产物再断言）
+# 版本号要在构建时就进 vendor/build.prop —— 构建前拦，免得白等一次构建（第 2 步还会对产物再断言）
 if [ "$NO_BUILD" = 0 ] && [ "$STAGE_ONLY" = 0 ] && [ -z "${GK3_VERSION:-}" ]; then
     die "没设 GK3_VERSION —— 它在构建时写进 ro.vendor.gaokun3.version；构建时和发版时要设同一个 GK3_VERSION"
 fi
 # ═══ 内核的"对应源码清单"（GPL-2.0 §3），每版一份 ═══
-# boot.img 里是 GPL-2.0 的内核二进制，而内核在 AOSP 树外编（prebuilt-boot/），配方分在四处：
-#   上游 tag · 构建树上 git am 进来的 gaokun-buildbot 补丁（提交）· 本仓 patches/（只活在构建树
-#   【工作区】里）· ReSukiSU（钉住的提交 + 本仓补丁）。
-# 以前一样都没随发版留下，外人照仓库重建不出同一个内核；v0.7.1 是事后从实机与 boot.img 补录的
-# （docs/relnotes/v0.7.1-alpha-sources.md）。产出放在 $S，随 install/$VER/ 与 GitHub release 一起发：
-#   kernel-source.txt           清单本体：二进制 sha256、基底、补丁序列与 sha256、ReSukiSU、配置、重建步骤
-#   kernel-config.txt           从【发布的 boot.img】里抽的 .config（scripts/extract-kconfig.py）——
-#                               不取构建树 O= 目录里那份，那份可能已经被下一轮实验改过
-#   kernel-base-patches.tar.gz  构建树上 $LINUX_BASE_TAG..HEAD 的提交（git format-patch），即 buildbot 那一层。
-#                               直接带补丁本身，就不依赖"当时用的是 buildbot 哪个提交"这个从没记过的信息
-#   crdroid-manifest.xml        repo manifest -r（ROM 侧各仓库的确切提交）；拿不到就在清单里写命令
+# boot.img 里是 GPL-2.0 的内核二进制，而内核在 AOSP 树外编（prebuilt-boot/）。配方分在三处，
+# 都由 scripts/kernel-prepare.sh 取齐：
+#   gaokun3-dev/linux 的标签（gaokun3-dev/linux-patches 补丁队列重放出的树，scripts/kernel-source.conf 固定）·
+#   同一队列提交中的基线与配置脚本 · BakaSU（钉住的上游提交）。
+# 产出放在 $S，随 install/$VER/ 与 GitHub release 一起发：
+#   kernel-source.txt      清单本体：二进制 sha256、基线、内核树标签与提交、BakaSU、配置、重建步骤
+#   kernel-config.txt      从【发布的 boot.img】里抽的 .config（scripts/extract-kconfig.py）——
+#                          不取构建树 O= 目录里那份，那份可能已经被下一轮实验改过
+#   kernel-patches.tar.gz  构建树上基线..标签的提交（git format-patch），即重放出的全部补丁。
+#                          直接带补丁本身，不依赖 GitHub 上的仓库是否还在
+#   crdroid-manifest.xml   repo manifest -r（ROM 侧各仓库的确切提交）；拿不到就在清单里写命令
 # ⚠️ 不写进 install-artifacts.sha256：那份文件安装器在读（gk3l / gk3w 的 release-info 与安装前的校验），
 #    只认三个载荷；这几份的 sha256 记在 kernel-source.txt 里。
 # 缺了任何一样就是这一版给不出对应源码 ⇒ 发版（含 --dry-run）拦，--stage-only 只警告。
-# ★ SEC-9（2026-10-05）：基线从 v7.2-rc2 追到 v7.2.9 stable。v7.2-rc2 时代的值（tag 对象 4c45e14df2f4…、
-#   提交 8cdeaa50eae8…、torvalds 仓库）见本仓 c1062f2 —— 发 #16 及以前的内核要用那时的脚本。
-LINUX_BASE_TAG=v7.2.9
-LINUX_BASE_URL=https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
-# tag 对象 bd50482a9c7a6eb91468f1064a346a75e677e692 解引用后的提交
-# （2026-10-05 `git ls-remote git.kernel.org/…/stable/linux.git 'refs/tags/v7.2.9*'`）
-LINUX_BASE=5fce161649b4d779d1b76d9fcd52dc77779774b8
 GPL_FILES=()
 gpl_bad() {
     [ "$STAGE_ONLY" = 1 ] || die "源码清单：$*"
     echo "⚠️ 源码清单：$*（--stage-only 不拦）" >&2
 }
+kconf() { sed -n "s/^$1=//p" "$REPO/scripts/kernel-source.conf" | tr -d '"'; }
 gen_kernel_sources() {
     local s=$1 txt=$1/kernel-source.txt cfg=$1/kernel-config.txt
-    local AP=$REPO/scripts/kernel-apply-patches.sh RS=$REPO/scripts/kernel-setup-resukisu.sh
-    [ -f "$AP" ] && [ -f "$RS" ] && [ -d "$REPO/patches" ] \
-        || die "源码清单：$REPO 不像本仓 checkout（缺 patches/ 或 kernel-*.sh）—— 设 GK3_REPO"
+    local KS=$REPO/scripts/kernel-setup-bakasu.sh
+    [ -f "$REPO/scripts/kernel-source.conf" ] && [ -f "$KS" ] \
+        || die "源码清单：$REPO 不像本仓 checkout（缺 scripts/kernel-source.conf 或 kernel-setup-bakasu.sh）—— 设 GK3_REPO"
     [ -f "$OUT/boot.img" ] || { gpl_bad "没有 boot.img，无从对应"; return 0; }
 
-    # 补丁顺序只有一个出处：kernel-apply-patches.sh 的 KPATCHES 数组。不在这里另抄一份 —— 抄的那份一定会漂。
-    local KP PIN KURL p
-    KP=$(sed -n '/^KPATCHES=(/,/^)/p' "$AP" | sed -n 's/^[[:space:]]\{1,\}\(kernel\/[a-z-]*\/[0-9]\{4\}-[^[:space:]]*\).*/\1/p')
-    [ -n "$KP" ] || die "源码清单：从 $AP 解析不出 KPATCHES"
-    PIN=$(sed -n 's/^RESUKISU_PIN=\([0-9a-f]\{40\}\).*/\1/p' "$RS")
-    KURL=$(sed -n 's/^RESUKISU_URL=\([^[:space:]]*\).*/\1/p' "$RS")
-    [ -n "$PIN" ] || die "源码清单：从 $RS 解析不出 RESUKISU_PIN"
+    local TURL TTAG LPURL LPC CSCRIPTS PIN KURL
+    TURL=$(kconf LINUX_TREE_URL); TTAG=$(kconf LINUX_TREE_TAG)
+    LPURL=$(kconf LINUX_PATCHES_URL); LPC=$(kconf LINUX_PATCHES_COMMIT); CSCRIPTS=$(kconf LINUX_CONFIG_SCRIPTS)
+    PIN=$(sed -n 's/^BAKASU_PIN=\([0-9a-f]\{40\}\).*/\1/p' "$KS")
+    KURL=$(sed -n 's/^BAKASU_URL=\([^[:space:]]*\).*/\1/p' "$KS")
+    [ -n "$TTAG" ] && [ -n "$LPC" ] && [ -n "$PIN" ] \
+        || die "源码清单：从 kernel-source.conf 与 kernel-setup-bakasu.sh 解析不出标签、队列提交或 BAKASU_PIN"
 
     # ---- 发布的二进制本身：配置、内核与 dtb 的 sha256、版本横幅 ----
     python3 "$REPO/scripts/extract-kconfig.py" "$OUT/boot.img" > "$cfg" \
@@ -178,63 +172,55 @@ if k[:2] == b"MZ" and k[4:8] == b"zimg":     # EFI zboot，载荷 gzip（同 ext
 PY
 ) || die "源码清单：解析 boot.img 失败"
 
-    # ---- 构建树：基底、buildbot 层、本仓补丁的落地状态、ReSukiSU ----
-    local HEAD="" DESC="" NB=0 KV="" VERIFY="" EXTRA="" KH="" KCNT="" KFIX=""
+    # ---- 构建树：标签、基线、重放出的提交、BakaSU ----
+    local HEAD="" WANT="" KV="" NB=0 EXTRA="" KH="" KCNT=""
+    local BASE_TAG="" BASE_COMMIT="" BASE_URL="" LP=$KTREE/.linux-patches
     if git -C "$KTREE" rev-parse -q --verify HEAD >/dev/null 2>&1; then
         HEAD=$(git -C "$KTREE" rev-parse HEAD)
-        DESC=$(git -C "$KTREE" describe --tags --always HEAD 2>/dev/null || echo "$HEAD")
+        WANT=$(git -C "$KTREE" rev-parse -q --verify "refs/tags/$TTAG^{commit}" 2>/dev/null || true)
+        [ -n "$WANT" ] && [ "$HEAD" = "$WANT" ] \
+            || gpl_bad "构建树 HEAD ${HEAD:0:12} 不是 kernel-source.conf 固定的 $TTAG（${WANT:-树里没有这个标签}）—— 用 scripts/kernel-prepare.sh 准备的树"
         KV=$(make -s -C "$KTREE" kernelversion 2>/dev/null || true)
         grep -qF "Linux version ${KV:-<无>}" <<<"$BIN" \
             || gpl_bad "构建树 kernelversion=${KV:-<无>} 与 boot.img 横幅对不上 —— GK3_KTREE 指错了树？"
-        if git -C "$KTREE" merge-base --is-ancestor "$LINUX_BASE" HEAD 2>/dev/null; then
-            NB=$(git -C "$KTREE" rev-list --count "$LINUX_BASE..HEAD")
+        if [ "$(git -C "$LP" rev-parse -q --verify HEAD 2>/dev/null || true)" = "$LPC" ]; then
+            BASE_TAG=$(sed -n 's/^BASE_TAG=//p' "$LP/base.conf")
+            BASE_COMMIT=$(sed -n 's/^BASE_COMMIT=//p' "$LP/base.conf")
+            BASE_URL=$(sed -n 's/^BASE_URL=//p' "$LP/base.conf")
+        else
+            gpl_bad "$LP 不在 linux-patches ${LPC:0:12} 上 —— 用 scripts/kernel-prepare.sh 准备的树"
+        fi
+        if [ -n "$BASE_COMMIT" ] && git -C "$KTREE" merge-base --is-ancestor "$BASE_COMMIT" HEAD 2>/dev/null; then
+            NB=$(git -C "$KTREE" rev-list --count "$BASE_COMMIT..HEAD")
             local fp; fp=$(mktemp -d)
-            if git -C "$KTREE" format-patch -q -o "$fp/kernel-base-patches" "$LINUX_BASE..HEAD" \
+            if git -C "$KTREE" format-patch -q -o "$fp/kernel-patches" "$BASE_COMMIT..HEAD" \
                && tar -C "$fp" --sort=name --mtime="@$UTC" --owner=0 --group=0 --numeric-owner \
-                      -cf - kernel-base-patches | gzip -n -9 > "$s/kernel-base-patches.tar.gz"; then
-                GPL_FILES+=(kernel-base-patches.tar.gz)
+                      -cf - kernel-patches | gzip -n -9 > "$s/kernel-patches.tar.gz"; then
+                GPL_FILES+=(kernel-patches.tar.gz)
             else
-                gpl_bad "git format-patch $LINUX_BASE..HEAD 失败"
+                gpl_bad "git format-patch $BASE_COMMIT..HEAD 失败"
             fi
             rm -rf "$fp"
         else
-            gpl_bad "$KTREE 的 HEAD 不在 ${LINUX_BASE_TAG}（${LINUX_BASE:0:12}）之上 —— 基底换了就先改本脚本的 LINUX_BASE"
+            gpl_bad "构建树缺少基线 ${BASE_TAG:-?}（${BASE_COMMIT:0:12}）以来的历史 —— 用 scripts/kernel-prepare.sh 准备的树"
         fi
-        # 本仓补丁：--verify 在干净 worktree 上重放整条链、逐文件比对真实树（B0 唯一可靠的探测器）
-        local vlog; vlog=$(mktemp)
-        if bash "$AP" "$KTREE" --verify >"$vlog" 2>&1; then
-            VERIFY="OK, identical to a clean replay — $(grep '^重放' "$vlog" | tail -1)"
-        else
-            VERIFY="MISMATCH — $(grep -E '^(✗|重放：)' "$vlog" | head -8 | tr '\n' ' ')"
-            gpl_bad "构建树与本仓配方不一致（kernel-apply-patches.sh --verify）：$VERIFY"
-        fi
-        rm -f "$vlog"
-        # 配方之外的工作区改动：--verify 只看补丁碰过的文件，看不见别处的手改。
-        # ReSukiSU 的接线（KernelSU/、drivers/kernelsu、drivers/Makefile、drivers/Kconfig）是配方内的。
+        # 配方之外的工作区改动。BakaSU 的接线（KernelSU/、drivers/kernelsu、drivers/Makefile、
+        # drivers/Kconfig）是配方内的；.linux-patches/ 被内核的 .gitignore 忽略。
         EXTRA=$(git -C "$KTREE" status --porcelain --untracked-files=all \
-                | awk 'FNR == NR { keep[$0] = 1; next }
-                       { f = substr($0, 4); sub(/.* -> /, "", f) }
+                | awk '{ f = substr($0, 4); sub(/.* -> /, "", f) }
                        f ~ /^KernelSU\// || f ~ /^drivers\/(kernelsu|Makefile|Kconfig)$/ || f ~ /\.(orig|rej)$/ { next }
-                       !(f in keep)' \
-                      <(for p in $KP; do sed -n 's|^+++ b/||p' "$REPO/patches/$p" 2>/dev/null; done) - \
-                || true)
+                       { print }' || true)
         if grep -q '^[^?]' <<<"$EXTRA"; then
             gpl_bad "构建树有配方之外的已跟踪改动：$(grep '^[^?]' <<<"$EXTRA" | head -5 | tr '\n' ' ')"
         fi
-        # ReSukiSU：只在内核真的开了 KSU 时才算数
+        # BakaSU：只在内核真的开了 KSU 时才算数
         if grep -q '^CONFIG_KSU=y' "$cfg"; then
             KH=$(git -C "$KTREE/KernelSU" rev-parse HEAD 2>/dev/null || true)
-            [ "$KH" = "$PIN" ] || gpl_bad "构建树的 KernelSU 在 ${KH:-<无>}，kernel-setup-resukisu.sh 钉的是 $PIN"
+            [ "$KH" = "$PIN" ] || gpl_bad "构建树的 KernelSU 在 ${KH:-<无>}，kernel-setup-bakasu.sh 钉的是 $PIN"
             KCNT=$(git -C "$KTREE/KernelSU" rev-list --count HEAD 2>/dev/null || true)
-            for p in "$REPO"/patches/resukisu/*.patch; do
-                [ -f "$p" ] || continue
-                if git -C "$KTREE/KernelSU" apply --reverse --check "$p" >/dev/null 2>&1; then
-                    KFIX+="$(sha256sum "$p" | cut -c1-64)  patches/resukisu/$(basename "$p")  (applied)"$'\n'
-                else
-                    KFIX+="$(sha256sum "$p" | cut -c1-64)  patches/resukisu/$(basename "$p")  (NOT applied in the build tree)"$'\n'
-                    gpl_bad "ReSukiSU 补丁 $(basename "$p") 不在构建树里"
-                fi
-            done
+            if [ -n "$(git -C "$KTREE/KernelSU" status --porcelain --untracked-files=no 2>/dev/null || true)" ]; then
+                gpl_bad "构建树的 KernelSU 有未提交的改动"
+            fi
         fi
     else
         gpl_bad "$KTREE 不是 git 内核树（设 GK3_KTREE 指向编发布内核的那棵）"
@@ -242,8 +228,9 @@ PY
 
     # ---- ROM 侧：repo manifest -r（当前目录就是 ANDROID_BUILD_TOP）----
     local MAN="crdroid-manifest.xml was not generated; in the crDroid tree run: repo manifest -r -o crdroid-manifest.xml"
-    # 构建机上 repo 装在 ~/bin，非交互 ssh 的 PATH 里没有它（V2，2026-10-18 查明这就是以前"没跑成"的原因）
-    local REPO_BIN; REPO_BIN=$(command -v repo 2>/dev/null || { [ -x "$HOME/bin/repo" ] && echo "$HOME/bin/repo"; })
+    # 构建机上 repo 装在 ~/bin，非交互 ssh 的 PATH 里没有它（2026-10-18 查明这就是以前"没跑成"的原因）
+    # 两处都找不到时替换结果为空、走下面的警告分支（不能让 set -e 在这里静默退出）
+    local REPO_BIN; REPO_BIN=$(command -v repo 2>/dev/null || { [ -x "$HOME/bin/repo" ] && echo "$HOME/bin/repo"; } || true)
     if [ -n "$REPO_BIN" ] && "$REPO_BIN" manifest -r -o "$s/crdroid-manifest.xml" >/dev/null 2>&1; then
         GPL_FILES+=(crdroid-manifest.xml)
         MAN="crdroid-manifest.xml  sha256 $(sha256sum "$s/crdroid-manifest.xml" | cut -c1-64)"
@@ -253,8 +240,8 @@ PY
 
     local RC RDIRTY
     RC=$(git -C "$REPO" rev-parse HEAD 2>/dev/null || echo "<not a git checkout>")
-    RDIRTY=$(git -C "$REPO" status --porcelain -- patches scripts/kernel-apply-patches.sh \
-             scripts/kernel-setup-resukisu.sh scripts/kernel-config-android.sh 2>/dev/null | wc -l | tr -d " " || true)
+    RDIRTY=$(git -C "$REPO" status --porcelain -- scripts/kernel-source.conf \
+             scripts/kernel-prepare.sh scripts/kernel-setup-bakasu.sh 2>/dev/null | wc -l | tr -d " " || true)
     # ↑ `|| true`：$REPO 不是 git checkout（如构建机上 git archive 出来的副本）时 git 退 128，pipefail + set -e
     #   会让整个 release.sh 在打包这一步静默退出（2026-10-05 构建 1791138567 实测）。RC 那行已经标了 <not a git checkout>。
 
@@ -268,49 +255,39 @@ PY
         echo "$BIN"
         echo "kernel-config.txt sha256 $(sha256sum "$cfg" | cut -c1-64) (the embedded .config, = /proc/config.gz, extracted from boot.img)"
         echo
-        echo "## 2. Kernel base"
-        echo "upstream    $LINUX_BASE_URL  $LINUX_BASE_TAG = $LINUX_BASE"
-        echo "build tree  HEAD ${HEAD:-<unknown>} (git describe: ${DESC:-?})"
-        echo "$NB commits on top of $LINUX_BASE_TAG = the linux-gaokun-buildbot patches, applied with git am"
-        echo "            (https://github.com/KawaiiHachimi/linux-gaokun-buildbot)"
-        if [ -f "$s/kernel-base-patches.tar.gz" ]; then
-            echo "  full text: kernel-base-patches.tar.gz  sha256 $(sha256sum "$s/kernel-base-patches.tar.gz" | cut -c1-64)"
-            git -C "$KTREE" log --reverse --format='  %h %s' "$LINUX_BASE..HEAD"
+        echo "## 2. Kernel source"
+        echo "upstream base  ${BASE_URL:-?}  ${BASE_TAG:-?} = ${BASE_COMMIT:-?}"
+        echo "kernel tree    $TURL  tag $TTAG"
+        echo "build tree     HEAD ${HEAD:-<unknown>}"
+        echo "               = the patch queue $LPURL at commit $LPC,"
+        echo "                 replayed onto the base: $NB commits"
+        if [ -f "$s/kernel-patches.tar.gz" ]; then
+            echo "  full text: kernel-patches.tar.gz  sha256 $(sha256sum "$s/kernel-patches.tar.gz" | cut -c1-64)"
+            git -C "$KTREE" log --reverse --format='  %h %s' "$BASE_COMMIT..HEAD"
         fi
-        echo
-        echo "## 3. This project's kernel patches (scripts/kernel-apply-patches.sh KPATCHES order, applied on top of section 2)"
-        echo "repository  https://github.com/vahiru/gaokun-android  commit $RC"
-        echo "            (uncommitted changes to the patch files at release time: $RDIRTY; the sha256 below are of the files actually used)"
-        local i=0
-        for p in $KP; do
-            i=$((i + 1))
-            if [ -f "$REPO/patches/$p" ]; then
-                printf '%2d  %s  patches/%s\n' "$i" "$(sha256sum "$REPO/patches/$p" | cut -c1-64)" "$p"
-            else
-                printf '%2d  %-64s  patches/%s\n' "$i" "<missing>" "$p"
-            fi
-        done
-        echo "build tree vs. this list (kernel-apply-patches.sh --verify): ${VERIFY:-<not run>}"
         [ -z "$EXTRA" ] || { echo "build tree entries outside the recipe (?? = untracked):"; sed 's/^/  /' <<<"$EXTRA"; }
         echo
-        echo "## 4. ReSukiSU (KernelSU fork; its in-kernel part, kernel/, is GPL-2.0)"
-        echo "upstream    $KURL @ $PIN (pinned in scripts/kernel-setup-resukisu.sh)"
-        echo "build tree  KernelSU/ HEAD ${KH:-<unknown, or kernel built without KSU>}, rev-list --count ${KCNT:-?} (Kbuild derives the version from it)"
-        [ -z "$KFIX" ] || printf '%s' "$KFIX"
+        echo "## 3. Kernel configuration"
+        echo "make gaokun3_defconfig, then $CSCRIPTS from the patch queue commit above (scripts/kernel-prepare.sh);"
+        echo "the shipped configuration is kernel-config.txt."
         echo
-        echo "## 5. ROM sources (crDroid 16.0)"
+        echo "## 4. BakaSU (KernelSU fork, formerly ReSukiSU; its in-kernel part, kernel/, is GPL-2.0)"
+        echo "upstream    $KURL @ $PIN (pinned in scripts/kernel-setup-bakasu.sh)"
+        echo "build tree  KernelSU/ HEAD ${KH:-<unknown, or kernel built without KSU>}, rev-list --count ${KCNT:-?} (Kbuild derives the version from it)"
+        echo
+        echo "## 5. ROM sources (crDroid 17.0)"
         echo "$MAN"
-        echo "This project's changes to the AOSP / crDroid tree (device/huawei/gaokun3/, scripts/crdroid-tree-fixes.py,"
-        echo "the non-kernel files in patches/) are all in the repository commit above."
+        echo "The repository commit below (uncommitted changes to the kernel recipe files at release time: $RDIRTY)"
+        echo "pins, in its manifests/local_manifest_gaokun3.xml, this project's changes to the AOSP / crDroid tree"
+        echo "(vendor/gaokun3-patches, repository gaokun3-dev/crdroid-patches), the device tree (device/huawei/gaokun3,"
+        echo "repository gaokun3-dev/android_device_huawei_gaokun3) and the other projects listed above."
+        echo "repository  https://github.com/gaokun3-dev/gaokun-android  commit $RC"
         echo
         echo "## 6. Rebuilding the kernel"
-        echo "  git clone --branch $LINUX_BASE_TAG $LINUX_BASE_URL && cd linux"
-        echo "  tar xzf kernel-base-patches.tar.gz && git am kernel-base-patches/*.patch"
         echo "  git -C <gaokun-android> checkout $RC"
-        echo "  bash <gaokun-android>/scripts/kernel-apply-patches.sh .     # section 3, in order"
-        echo "  bash <gaokun-android>/scripts/kernel-setup-resukisu.sh .    # ReSukiSU @ ${PIN:0:12} + patches/resukisu/"
-        echo "  mkdir -p ../kout && cp kernel-config.txt ../kout/.config"
-        echo "  make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=../kout olddefconfig vmlinuz.efi dtbs"
+        echo "  bash <gaokun-android>/scripts/kernel-prepare.sh linux kout   # tree $TTAG, BakaSU @ ${PIN:0:12}"
+        echo "  cp kernel-config.txt kout/.config"
+        echo "  make -C linux ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=\$PWD/kout olddefconfig vmlinuz.efi dtbs"
         echo "  (compiler: see the banner in section 1; where the outputs go: device/huawei/gaokun3/prebuilt-boot/README.md)"
     } > "$txt"
     ok "源码清单：${GPL_FILES[*]}"
@@ -332,11 +309,11 @@ else
     #   见 docs/dev/android-bringup.md。
     export BUILD_NUMBER=${BUILD_NUMBER:-$(date -u +%Y%m%d%H%M%S)}
     echo "  BUILD_NUMBER=${BUILD_NUMBER}（进指纹的 incremental）"
-    # vendor/build.prop 是 Make 生成的（crDroid 16 build/make/core/sysprop.mk:216），规则只依赖
-    #   属性文件（同文件 :127），日期是命令运行时才 `cat` 的（config.mk:874 BUILD_DATETIME_FROM_FILE）
+    # vendor/build.prop 是 Make 生成的（crDroid 17 build/make/core/sysprop.mk 的 INSTALLED_VENDOR_BUILD_PROP_TARGET），
+    #   规则只依赖属性文件（同文件 build-properties 宏里的规则），日期是命令运行时才 `cat` 的（config.mk 的 BUILD_DATETIME_FROM_FILE）
     #   ⇒ 增量构建里 vendor 属性没变就不重生成，日期 / 指纹 / incremental 停在老构建
     #   （v0.7.0–v0.7.1 的 vendor 一直是 09-28 的 1790597477）。删掉输出逼它重跑。
-    #   （行号取自 refs/aosp-build，crDroid 16 的 build/make 待构建机核实；第 2 步有断言把关。）
+    #   （以上依据 AOSP 的 build/make，第 2 步有断言把关。）
     rm -f "$OUT/vendor/build.prop"
     m -j"$(nproc)" bacon superimage
 fi
@@ -398,53 +375,112 @@ PY
     # 设备树总是装上指纹HAL（fingerprint/fingerprint.mk）；内核缺驱动时设置里能录入，录入时却报硬件不可用。
     KCFG=$(python3 "$REPO/scripts/extract-kconfig.py" "$OUT/boot.img") || die "无法从 boot.img 读取内核配置（CONFIG_IKCONFIG 是否已开启？）"
     grep -qx 'CONFIG_GAOKUN3_FPCMD=y' <<<"$KCFG" \
-        || die "boot.img 的内核没有开 CONFIG_GAOKUN3_FPCMD（指纹驱动）—— 用 scripts/kernel-config-android.sh 重新配置并编译内核"
+        || die "boot.img 的内核没有开 CONFIG_GAOKUN3_FPCMD（指纹驱动）—— 用 scripts/kernel-prepare.sh 重新配置并编译内核"
     ok "boot.img 的内核带指纹驱动（CONFIG_GAOKUN3_FPCMD=y）"
 fi
 
-# ★ 统一启动入口（2026-10-05，S9）：vendor 里那份 gk3boot.efi / version 必须就是设备树 prebuilt-gk3boot/ 里那份
-#   （设计稿 §4.11：sha256 清单随 vendor 下发，release.sh 断言一致）。device.mk 对它用 wildcard ——
-#   prebuilt 在而 vendor 里没有 / 不同，说明 out/ 是另一次构建或增量构建没重拷，发出去的入口不是验过的那个。
-#   prebuilt 不在时只报 vendor 里有没有（发不带入口的版本是允许的，属性缺省 off 也不会部署）。
+# ★ 统一启动入口（两级加载，第二级嵌有 fastboot 执行端并放进 boot.img 的 second 段）：
+#   - 第二级 gk3boot.efi 必须与 gk3boot.lock 一致，且逐字节等于 boot.img 的 second 段；
+#   - 第一级 gk3boot-stage1.efi 必须与 gk3boot.lock 一致，且逐字节进了 $OUT/vendor/boot/gk3boot/；
+#   - prebuilt-gk3boot/version 必须与 gk3boot.lock 一致，且正式发版不得含 -dirty；
+#   - $OUT/vendor/boot/gk3boot/ 中不得残留旧布局的 gk3boot.efi、fastboot.img 或 version
+#     （增量构建删除 PRODUCT_COPY_FILES 项不会清理 out/ 里的旧文件）。
 GKP=device/huawei/gaokun3/prebuilt-gk3boot
 GKV=$OUT/vendor/boot/gk3boot
-if [ -f "$GKP/gk3boot.efi" ]; then
-    for f in gk3boot.efi version; do
-        [ -f "$GKV/$f" ] || die "prebuilt-gk3boot/$f 在，而 \$OUT/vendor/boot/gk3boot/$f 不在 —— vendor 镜像没带上入口（device.mk 的 wildcard？两样要同时在）"
-        [ "$(sha256sum "$GKP/$f" | cut -d' ' -f1)" = "$(sha256sum "$GKV/$f" | cut -d' ' -f1)" ] \
-            || die "vendor 里的 gk3boot/$f 与 prebuilt-gk3boot/$f 不同 —— out/ 不是用这份入口编的"
-    done
-    ok "vendor 里的统一启动入口 = prebuilt-gk3boot（版本 $(head -1 "$GKV/version")，sha256 $(sha256sum "$GKV/gk3boot.efi" | cut -c1-16)）"
-    # 执行端 fastboot.img（可选，与 gk3boot.efi 同一个 version）：同一个规矩 —— prebuilt 有就必须逐字节进了 vendor；
-    #   prebuilt 没有而 vendor 有，说明 out/ 里留着更早那次构建的执行端（PRODUCT_COPY_FILES 删了一项不会删 out/ 里的旧文件）。
-    if [ -f "$GKP/fastboot.img" ]; then
-        [ -f "$GKV/fastboot.img" ] || die "prebuilt-gk3boot/fastboot.img 在，而 \$OUT/vendor/boot/gk3boot/fastboot.img 不在 —— vendor 镜像没带上执行端（device.mk 的 wildcard？）"
-        [ "$(sha256sum "$GKP/fastboot.img" | cut -d' ' -f1)" = "$(sha256sum "$GKV/fastboot.img" | cut -d' ' -f1)" ] \
-            || die "vendor 里的 gk3boot/fastboot.img 与 prebuilt-gk3boot/fastboot.img 不同 —— out/ 不是用这份执行端编的"
-        ok "vendor 里的执行端 fastboot.img = prebuilt-gk3boot（$(stat -c %s "$GKV/fastboot.img") 字节，sha256 $(sha256sum "$GKV/fastboot.img" | cut -c1-16)）"
-    elif [ -f "$GKV/fastboot.img" ]; then
-        echo "· prebuilt-gk3boot 里没有 fastboot.img，但 vendor 里有一份 —— 来自更早的构建？核对后再发（它会以版本 $(head -1 "$GKV/version") 的执行端身份部署）"
-    else
-        echo "· 这一版 vendor 不带执行端 fastboot.img（入口照常；菜单里没有 fastboot 项）"
-    fi
-elif [ -f "$GKV/gk3boot.efi" ]; then
-    echo "· prebuilt-gk3boot 不在，但 vendor 里有 gk3boot $(head -1 "$GKV/version" 2>/dev/null) —— 来自更早的构建？核对后再发"
-else
-    echo "· 这一版 vendor 不带统一启动入口（prebuilt-gk3boot 不在）"
+for f in gk3boot.efi gk3boot-stage1.efi version gk3boot.lock; do
+    [ -f "$GKP/$f" ] || die "缺少 $GKP/$f —— 先运行 vendor/gaokun3-patches/scripts/prepare-tree.sh"
+done
+# 统一用 Python 解析 version 与 gk3boot.lock（去空白与 CRLF、拒绝多行 version 或重复键）
+IFS=$'\t' read -r GKVER GKLOCK S2LOCK S1LOCK < <(python3 - "$GKP/version" "$GKP/gk3boot.lock" <<'PY'
+import sys
+ver_lines = [l.strip() for l in open(sys.argv[1], encoding="utf-8") if l.strip()]
+if len(ver_lines) != 1:
+    sys.exit("prebuilt-gk3boot/version 必须为单行非空版本串")
+lock = {}
+for raw in open(sys.argv[2], encoding="utf-8"):
+    s = raw.strip()
+    if not s or s.startswith("#"):
+        continue
+    if "=" not in s:
+        sys.exit(f"gk3boot.lock 格式错误：{s}")
+    k, v = (x.strip() for x in s.split("=", 1))
+    if k in lock:
+        sys.exit(f"gk3boot.lock 存在重复键：{k}")
+    lock[k] = v
+for k in ("version", "gk3boot.efi", "gk3boot-stage1.efi"):
+    if not lock.get(k):
+        sys.exit(f"gk3boot.lock 缺少 {k}")
+print("\t".join((ver_lines[0], lock["version"], lock["gk3boot.efi"], lock["gk3boot-stage1.efi"])))
+PY
+) || die "解析 prebuilt-gk3boot/version 或 gk3boot.lock 失败"
+[ "$GKVER" = "$GKLOCK" ] \
+    || die "prebuilt-gk3boot/version（$GKVER）与 gk3boot.lock（$GKLOCK）不一致"
+case "$GKVER" in
+    *-dirty*)
+        if [ "$STAGE_ONLY" = 1 ]; then
+            echo "⚠️ gk3boot 版本含 -dirty（$GKVER，--stage-only 不拦）" >&2
+        else
+            die "gk3boot 版本含 -dirty（$GKVER）—— 正式发版须锁定干净的 release"
+        fi ;;
+esac
+S2P=$(sha256sum "$GKP/gk3boot.efi" | cut -d' ' -f1)
+S1P=$(sha256sum "$GKP/gk3boot-stage1.efi" | cut -d' ' -f1)
+if [ "$S2P" != "$S2LOCK" ]; then
+    MSG="prebuilt-gk3boot/gk3boot.efi 的 sha256 与 gk3boot.lock 不一致 —— 重新运行 prepare-tree.sh"
+    [ "$STAGE_ONLY" = 1 ] || die "$MSG"
+    echo "⚠️ ${MSG}（--stage-only 不拦）" >&2
 fi
+if [ "$S1P" != "$S1LOCK" ]; then
+    MSG="prebuilt-gk3boot/gk3boot-stage1.efi 的 sha256 与 gk3boot.lock 不一致 —— 重新运行 prepare-tree.sh"
+    [ "$STAGE_ONLY" = 1 ] || die "$MSG"
+    echo "⚠️ ${MSG}（--stage-only 不拦）" >&2
+fi
+[ -f "$OUT/boot.img" ] || die "找不到 $OUT/boot.img —— 无法校验 second 段的第二级 gk3boot"
+S2=$(python3 - "$OUT/boot.img" <<'PY'
+import hashlib, struct, sys
+f = open(sys.argv[1], "rb"); d = f.read(4096)
+assert len(d) >= 44 and d[:8] == b"ANDROID!", "not an Android boot image"
+ks, ka, rs, ra, ss, sa, tags, page, hv = struct.unpack("<9I", d[8:44])
+assert hv <= 2, f"unexpected boot image header version {hv}"
+assert page in (2048, 4096, 8192, 16384), f"unsupported page size {page}"
+assert len(d) >= (1632, 1648, 1660)[hv], "truncated boot image header"
+if ss == 0:
+    print("EMPTY"); sys.exit()
+pad = lambda n: (n + page - 1) // page * page
+f.seek(pad(1) + pad(ks) + pad(rs))
+b = f.read(ss)
+assert len(b) == ss, "truncated second section"
+print(hashlib.sha256(b).hexdigest())
+PY
+) || die "解析 boot.img 的 second 段失败"
+[ "$S2" != "EMPTY" ] || die "boot.img 的 second 段为空 —— 没有打入第二级 gk3boot.efi（检查 TARGET_BOOTLOADER_IS_2ND）"
+[ "$S2" = "$S2P" ] || die "boot.img 的 second 段与 prebuilt-gk3boot/gk3boot.efi 不同 —— out/ 不是用这份第二级编的"
+ok "boot.img 的 second 段 = prebuilt-gk3boot/gk3boot.efi（版本 $GKVER，sha256 ${S2:0:16}）"
+[ -f "$GKV/gk3boot-stage1.efi" ] \
+    || die "prebuilt-gk3boot/gk3boot-stage1.efi 在，而 \$OUT/vendor/boot/gk3boot/gk3boot-stage1.efi 不在 —— vendor 镜像没带上第一级"
+S1V=$(sha256sum "$GKV/gk3boot-stage1.efi" | cut -d' ' -f1)
+[ "$S1V" = "$S1P" ] || die "vendor 里的 gk3boot-stage1.efi 与 prebuilt-gk3boot/gk3boot-stage1.efi 不同 —— out/ 不是用这份第一级编的"
+ok "vendor 里的第一级 gk3boot-stage1.efi = prebuilt-gk3boot（sha256 ${S1V:0:16}）"
+for stale in gk3boot.efi fastboot.img version; do
+    if [ -f "$GKV/$stale" ]; then
+        MSG="vendor/boot/gk3boot/ 残留旧布局文件 $stale —— 增量构建遗留，先 m installclean 再编"
+        [ "$STAGE_ONLY" = 1 ] || die "$MSG"
+        echo "⚠️ ${MSG}（--stage-only 不拦）" >&2
+    fi
+done
 
-# ★ TODO S1（2026-09-24）：发给用户的版本，待机默认必须是开的。开发期（2026-09-18～09-24）
+# ★ 发给用户的版本，待机默认必须是开的。开发期（2026-09-18～09-24）
 #   这个默认值是 0；而 v0.6.2 的用户多半从没设过这个属性 ⇒ 发出默认 0 的版本，所有人 OTA 后
 #   都会失去 s2idle。--stage-only（只给自己验）不拦。
 AS=$(sed -n 's/^persist\.vendor\.gaokun3\.allow_suspend=//p' "$OUT/vendor/build.prop" | tail -1)
 if [ "$STAGE_ONLY" = 1 ]; then
     echo "· 待机默认 allow_suspend=${AS:-<无>}（--stage-only 不拦）"
 else
-    [ "$AS" = 1 ] || die "vendor/build.prop 里 persist.vendor.gaokun3.allow_suspend=${AS:-<无>} —— 发版必须是 1（TODO S1）"
+    [ "$AS" = 1 ] || die "vendor/build.prop 里 persist.vendor.gaokun3.allow_suspend=${AS:-<无>} —— 发版必须是 1"
     ok "待机默认开（persist.vendor.gaokun3.allow_suspend=1）"
 fi
 
-# ★ B1（2026-10-04）：发给用户的版本不能带开发期的 adb 便利。v0.7.1 及以前的公开镜像全带着：
+# ★ 发给用户的版本不能带开发期的 adb 便利。v0.7.1 及以前的公开镜像全带着：
 #   ro.adb.secure=0 + ro.debuggable=1 + persist.adb.tcp.port=5555（所有网卡、含热点口）
 #   + 维护者的 adb 公钥 ⇒ 同一网段的任何人 adb connect 进来不弹授权框，再 adb root 就是 root。
 #   开关在 lineage_gaokun3.mk（GAOKUN3_DEV_BUILD）。判据只看产物，--no-build 也能查：
@@ -452,7 +488,7 @@ fi
 #     含 adb 的 persist.sys.usb.config —— init 按 system → system_ext → vendor → odm → product
 #     加载、后者覆盖前者（lineage_gaokun3.mk 的机制 2），所以哪一份都不能有；
 #   · 且至少有一处 ro.adb.secure=1 —— adbd 读它时缺省按 false（lineage_gaokun3.mk 引的
-#     adb/daemon/main.cpp:223-226），"哪儿都没写"等于不要授权；
+#     adb/daemon/main.cpp 的 adbd_main()），"哪儿都没写"等于不要授权；
 #   · product/etc/security/adb_keys 不存在或为空（/adb_keys 是指向它的符号链接）。
 #     ⚠️ 开发构建之后接着编发布构建，out/ 里可能残留上一次装进去的 adb_keys，
 #     而镜像是从 out/ 的目录打的 —— 这里照拦，先 `m installclean` 再编。
@@ -497,9 +533,9 @@ elif [ "$STAGE_ONLY" = 1 ]; then
     echo "· 这是开发构建（--stage-only 不拦）："; echo "$ADB_BAD" | sed 's/^/    /'
 else
     echo "$ADB_BAD" | sed 's/^/    /' >&2
-    die "产物带着开发期的 adb 便利（见上）—— 发版必须是发布构建（不设 GAOKUN3_DEV_BUILD，B1）"
+    die "产物带着开发期的 adb 便利（见上）—— 发版必须是发布构建（不设 GAOKUN3_DEV_BUILD）"
 fi
-# ★ OTA-11（2026-10-04）：每个分区 build.prop 的构建日期都必须等于 system 的。
+# ★ 每个分区 build.prop 的构建日期都必须等于 system 的。
 #   v0.7.0–v0.7.1 的 vendor 停在 09-28（成因见第 1 步的 rm），指纹与 incremental 也随之对不上 ——
 #   缺陷报告里同一台机器报出两个版本。用 --no-build 发的是别处构建的 out/，第 1 步那条 rm
 #   未必跑过，所以这里兜底。odm 在没有独立分区时落在 vendor/odm 下，两处都认。
@@ -522,7 +558,7 @@ vendor_dlkm vendor_dlkm/etc/build.prop
 EOF
 [ "$PD_BAD" = 1 ] || ok "各分区的构建日期与 system 一致（${UTC}）"
 
-# ★ REL-5（2026-10-05）：项目版本号 ro.vendor.gaokun3.version 必须就是这次要发的 GK3_VERSION。
+# ★ 项目版本号 ro.vendor.gaokun3.version 必须就是这次要发的 GK3_VERSION。
 #   --no-build 发的是之前构建的 out/，构建当时必须已经设了同一个值 —— 发版时设的这个只用来核对。
 #   用 -F（固定串）：版本号里的 "." 不能当正则。
 GV=$(sed -n 's/^ro\.vendor\.gaokun3\.version=//p' "$OUT/vendor/build.prop" | tail -1)
@@ -540,7 +576,7 @@ else
     die "没设 GK3_VERSION（产物里是 ${GV:-<无>}）—— 构建时和发版时要设同一个 GK3_VERSION"
 fi
 
-# ★ REL-6 / G11（2026-10-05）：正式发版前必须有这个戳的 A 档验收报告且全过（判据与来由见头注释）。
+# ★ 正式发版前必须有这个戳的 accept.sh 验收报告且全过（判据与来由见头注释）。
 #   accept.sh 在维护者的 Mac 上跑、报告要 scp 过来（GK3_ACCEPT_REPORT）；没设就在 $REPO/out/accept/ 下找。
 ACC=${GK3_ACCEPT_REPORT:-}
 if [ -z "$ACC" ]; then
@@ -550,7 +586,7 @@ if [ -z "$ACC" ]; then
 fi
 ACC_BAD=()
 if [ -z "$ACC" ]; then
-    ACC_BAD+=("没有验收报告：GK3_ACCEPT_REPORT 没设，$REPO/out/accept/$UTC-*/report.txt 也没有 —— 在 Mac 上跑 SER=gaokun3 bash scripts/accept.sh --stamp ${UTC}，再把 report.txt scp 过来")
+    ACC_BAD+=("没有验收报告：GK3_ACCEPT_REPORT 没设，$REPO/out/accept/$UTC-*/report.txt 也没有 —— 在主机上跑 SER=<设备序列号> bash scripts/accept.sh --stamp ${UTC}，再把 report.txt 传过来")
 elif [ ! -f "$ACC" ]; then
     ACC_BAD+=("GK3_ACCEPT_REPORT=$ACC 不是文件")
 else
@@ -572,9 +608,9 @@ if [ ${#ACC_BAD[@]} = 0 ]; then
 else
     printf '    %s\n' "${ACC_BAD[@]}" >&2
     if [ "$DRY" = 1 ] || [ "$STAGE_ONLY" = 1 ]; then
-        echo "⚠️ 验收报告不过关（见上）—— --dry-run / --stage-only 不拦，正式发版时这里会停（REL-6）" >&2
+        echo "⚠️ 验收报告不过关（见上）—— --dry-run / --stage-only 不拦，正式发版时这里会停" >&2
     else
-        die "这个戳（${UTC}）没有过关的 A 档验收报告（见上）—— 发版前先装机跑 scripts/accept.sh（REL-6 / G11）"
+        die "这个戳（${UTC}）没有过关的验收报告（见上）—— 发版前先装机跑 scripts/accept.sh"
     fi
 fi
 
@@ -588,10 +624,10 @@ zstd -T0 -19 --long -f "$OUT/super.img" -o "$S/super.img.zst"
 gen_kernel_sources "$S"
 ls -la "$S"
 
-# ═══ REL-4：发版说明 / 安装指南放到 R2 同域名下 ═══
+# ═══ 发版说明 / 安装指南放到 R2 同域名下 ═══
 # 系统更新（Updater）里的「更新日志」「下载」两个链接指向 $HOST/relnotes/latest.md，「无法更新（版本不受支持）」
 # 的说明链接指向 $HOST/relnotes/INSTALL.md（device/huawei/gaokun3/overlay/packages/apps/Updater/…/strings.xml）——
-# 原来都指向 GitHub，国内多半打不开（TODO B12 / v1.0-plan REL-4）。这里每版正式发布时把它们传上去。
+# 原来都指向 GitHub，国内多半打不开。这里每版正式发布时把它们传上去。
 #   docs/relnotes/v<GK3_VERSION>.md 必须有（正式发版拦；--dry-run / --stage-only 只警告 —— 候选版构建时说明多半还没写完）；
 #   有 v<GK3_VERSION>.zh-CN.md 就一起传，并且 latest.md 用中文版（主要用户在国内）；INSTALL 同理（有 INSTALL.zh-CN.md 就用它）。
 #   Content-Type 用 text/plain; charset=utf-8：Markdown 原文在手机浏览器里直接可读、中文不乱码；不额外依赖 Markdown 转换器。
@@ -601,14 +637,14 @@ INSTALL_DOC=$REPO/docs/INSTALL.md
 [ -f "$REPO/docs/INSTALL.zh-CN.md" ] && INSTALL_DOC=$REPO/docs/INSTALL.zh-CN.md
 if [ -z "${GK3_VERSION:-}" ] || [ ! -f "$RN_EN" ]; then
     if [ "$DRY" = 1 ] || [ "$STAGE_ONLY" = 1 ]; then
-        echo "⚠️ 没有发版说明 ${RN_EN}（--dry-run / --stage-only 不拦；正式发版时这里会停，REL-4）" >&2
+        echo "⚠️ 没有发版说明 ${RN_EN}（--dry-run / --stage-only 不拦；正式发版时这里会停）" >&2
     else
-        die "没有发版说明 $RN_EN —— Updater 的「更新日志」链接（$HOST/relnotes/latest.md）要它（REL-4）"
+        die "没有发版说明 $RN_EN —— Updater 的「更新日志」链接（$HOST/relnotes/latest.md）要它"
     fi
 else
     ok "发版说明 ${RN_EN#$REPO/}$( [ -f "$RN_ZH" ] && echo "（另有中文版 ${RN_ZH#$REPO/}，latest.md 用它）")"
 fi
-[ -f "$INSTALL_DOC" ] || die "没有 $INSTALL_DOC（Updater 的 blocked_update_info_url 指向它的 R2 副本，REL-4）"
+[ -f "$INSTALL_DOC" ] || die "没有 $INSTALL_DOC（Updater 的 blocked_update_info_url 指向它的 R2 副本）"
 DOC_CT="text/plain; charset=utf-8"
 
 # GPL 附件的 Content-Type（r2-upload.py 的第 4 个参数）
@@ -623,7 +659,7 @@ for v in R2_ENDPOINT R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY; do
     [ -n "${!v:-}" ] || die "环境变量 $v 未设置（凭据只从环境变量读）"
 done
 
-# ★ R2 滚动清理（2026-10-11 用户定）：正式版留 OTA 清单指向的当前版 + 前两版；staging 留最新 2 组；
+# ★ R2 滚动清理：正式版留 OTA 清单指向的当前版 + 前两版；staging 留最新 2 组；
 #   installer 留最新 2 个；另外都保留最新正式 release / 最新 pre-release 的 GitHub 发布页链接到的分组。
 #   规则与失败即停的条件见 scripts/r2-prune.py 头注释。它删的是对外可见的下载链接，撤不回 ——
 #   这一版只想传、不想删：GK3_R2_PRUNE=0。清理失败只告警：产物与清单已经传完，发版本身是成功的。
@@ -655,15 +691,15 @@ if [ "$STAGE_ONLY" = 1 ]; then
     exit 0
 fi
 
-# ═══ REL-13：同名对象不许悄悄换内容 ═══
-# OTA 包名只含日期（crDroidAndroid-16.0-<日期>-gaokun3-….zip），VER 就是它去掉 .zip。同一天出两个版本，
+# ═══ 同名对象不许悄悄换内容 ═══
+# OTA 包名只含日期（crDroidAndroid-17.0-<日期>-gaokun3-….zip），VER 就是它去掉 .zip。同一天出两个版本，
 # builds/<zip> 与 install/$VER/* 的键完全相同 —— 后传的会悄悄盖掉先发的，已经贴出去的链接（发版说明 /
 # GitHub 发布页里的 R2 链接）就换了内容。所以：这几个键在 R2 上已存在、且字节与本地不同 ⇒ 一个都不传、停下。
 #   字节相同（重跑同一版，例如上次传到一半断了）照常放行。判据是 ETag == MD5（r2-upload.py check() 的注释）。
 #   ota/gaokun3.json 本来就是每版覆盖的，不查；staging/ 按约定可以覆盖（--stage-only 在上面已经 exit），也不查。
 #   GPL 附件（kernel-source.txt 等）每次 --no-build 重跑会重新生成，内容可能带时间，不查 —— 载荷一致就说明是同一版。
 #   ⚠️ 真要替换已发布的同名对象（例如撤回一版坏包）：GK3_R2_OVERWRITE=1 —— 这是对外可见的改动，先想清楚。
-echo "═══ 4a. 上传前核对：已有的同名载荷必须字节相同（REL-13）═══"
+echo "═══ 4a. 上传前核对：已有的同名载荷必须字节相同 ═══"
 R2_CONFLICT=()
 r2_check() {   # $1=本地文件 $2=键
     local rc=0
@@ -677,9 +713,9 @@ done
 if [ ${#R2_CONFLICT[@]} != 0 ]; then
     printf '    %s\n' "${R2_CONFLICT[@]}" >&2
     if [ "${GK3_R2_OVERWRITE:-}" = 1 ]; then
-        echo "⚠️ GK3_R2_OVERWRITE=1：照样覆盖上面这些已发布的对象（REL-13）" >&2
+        echo "⚠️ GK3_R2_OVERWRITE=1：照样覆盖上面这些已发布的对象" >&2
     else
-        die "R2 上已有同名、但内容不同的载荷（见上）—— 多半是同一天的另一版已经发过。别覆盖已发布的链接；确要覆盖设 GK3_R2_OVERWRITE=1（REL-13）"
+        die "R2 上已有同名、但内容不同的载荷（见上）—— 多半是同一天的另一版已经发过。别覆盖已发布的链接；确要覆盖设 GK3_R2_OVERWRITE=1"
     fi
 fi
 ok "R2 同名对象核对通过"
@@ -690,12 +726,12 @@ python3 "$UPLOAD" "$BUCKET" "$S/install-artifacts.sha256" "install/$VER/install-
 for f in boot.img super.img.zst; do
     python3 "$UPLOAD" "$BUCKET" "$S/$f" "install/$VER/$f" application/octet-stream
 done
-for f in ${GPL_FILES[@]+"${GPL_FILES[@]}"}; do       # 对应源码清单（REL-7）—— 也是 GitHub release 的附件
+for f in ${GPL_FILES[@]+"${GPL_FILES[@]}"}; do       # 对应源码清单 —— 也是 GitHub release 的附件
     python3 "$UPLOAD" "$BUCKET" "$S/$f" "install/$VER/$f" "$(gpl_ctype "$f")"
 done
 ok "产物已就位"
 
-# REL-4：发版说明与安装指南（Updater 里的链接指向这几个键；比清单先传，用户一看到更新就点得开）
+# 发版说明与安装指南（Updater 里的链接指向这几个键；比清单先传，用户一看到更新就点得开）
 python3 "$UPLOAD" "$BUCKET" "$RN_EN" "relnotes/v$GK3_VERSION.md" "$DOC_CT"
 RN_LATEST=$RN_EN
 if [ -f "$RN_ZH" ]; then
@@ -707,10 +743,10 @@ python3 "$UPLOAD" "$BUCKET" "$INSTALL_DOC" "relnotes/INSTALL.md" "$DOC_CT"
 ok "发版说明已就位：$HOST/relnotes/latest.md（= ${RN_LATEST#$REPO/}）"
 
 # 清单最后传，且 download 指向刚上传的那个 zip
-# ★ GK3_OS_SDK_LEVEL（2026-10-30，SEC-1 让 A16 用户直接升 A17）：覆盖清单的 os_sdk_level。
+# ★ GK3_OS_SDK_LEVEL（2026-10-30，让 A16 用户直接升 A17）：覆盖清单的 os_sdk_level。
 #   Updater 遇到 os_sdk_level > 本机 SDK_INT 且没设 crdroid.updater.allow_major_upgrades 就判 VERSION_UNSUPPORTED
-#   （packages/apps/Updater InstallUtils.kt:30-31）；写成 36 后 A16（36）照常能装。代价：SDK 37 的机器把它当成
-#   "更旧的 Android" 滤掉（UpdatesRepository.kt:131）—— 只有 A16 用户还要从这份清单升级时才设。
+#   （packages/apps/Updater InstallUtils.kt 的 getBlockedReason()）；写成 36 后 A16（36）照常能装。代价：SDK 37 的机器把它当成
+#   "更旧的 Android" 滤掉（UpdatesRepository.kt 的 filterUpdates()）—— 只有 A16 用户还要从这份清单升级时才设。
 python3 - "$S/gaokun3.json" "$(basename "$ZIP")" "$HOST" "${GK3_OS_SDK_LEVEL:-}" <<'PY'
 import json, sys
 path, zipname, host, sdk = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
@@ -727,7 +763,7 @@ python3 "$UPLOAD" "$BUCKET" "$S/gaokun3.json" "ota/gaokun3.json" application/jso
 ok "清单已发布 —— 设备端「系统更新」现在能看到 $VER"
 r2_prune                                          # 必须在清单之后：它按清单认"当前版"
 
-# INST-5：本版全部 R2 链接，贴进发版说明 Files 表的 R2 列（docs/relnotes/TEMPLATE.md）。
+# 本版全部 R2 链接，贴进发版说明 Files 表的 R2 列（docs/relnotes/TEMPLATE.md）。
 #   与上面的上传路径一一对应：OTA 包在 builds/，其余在 install/$VER/。
 R2_LINKS="  $HOST/builds/$(basename "$ZIP")"
 R2_LINKS+=$'\n'"  $HOST/relnotes/v$GK3_VERSION.md（发版说明本身；Updater 的「更新日志」打开的是 $HOST/relnotes/latest.md）"
@@ -744,7 +780,7 @@ $R2_LINKS
   * 用【设备】而不是构建机去验一次抓取（沙箱会挡出站 HTTP，那边的结论不可信）：
       curl -sI $HOST/ota/gaokun3.json | head -3      # 必须 200，不能是 3xx
   * GitHub Release 另发（gh release create），把 install/$VER/ 那几个文件带上 ——
-    ★ 包括内核的对应源码清单：${GPL_FILES[*]:-<没生成>}（GPL-2.0 §3，REL-7），发版说明的 Files 一节要链到 kernel-source.txt。
+    ★ 包括内核的对应源码清单：${GPL_FILES[*]:-<没生成>}（GPL-2.0 §3），发版说明的 Files 一节要链到 kernel-source.txt。
     ⚠️ 两个 2026-09-14 踩过的坑：① gh 要在仓库目录里跑、或加 -R vahiru/gaokun-android，
        在别的目录里它报 "not a git repository" 就什么都没传；② 别写 gh ... | tail -1 ——
        管道的退出码是 tail 的，上传失败照样印"uploaded"（与 az/make 那两次是同一个坑）。

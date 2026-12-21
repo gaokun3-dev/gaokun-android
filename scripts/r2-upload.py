@@ -26,8 +26,8 @@ buckets, while these keys can only touch object storage.
         exit 4 = the key exists but its ETag is not a plain MD5 (multipart),
                  so it cannot be compared;
         exit 1 = any other error (HTTP status other than 200/404).
-        scripts/release.sh runs this on every immutable key before uploading
-        (REL-13): two builds made on the same day get the same zip name, and
+        scripts/release.sh runs this on every immutable key before uploading:
+        two builds made on the same day get the same zip name, and
         a silent overwrite would change what an already-published link serves.
 
 Notes
@@ -109,7 +109,7 @@ def _send(method, canon_uri, extra, body=None, attempts=4, qs='', want_body=Fals
                 url, data=body() if body else None,
                 headers=headers, method=method)
             with urllib.request.urlopen(req, timeout=3600) as resp:
-                if want_headers:                    # HEAD：只要状态码与响应头（REL-13 的 --check）
+                if want_headers:                    # HEAD：只要状态码与响应头（--check 用）
                     return resp.status, dict((k.lower(), v) for k, v in resp.getheaders())
                 return resp.status, (resp.read() if want_body else b'')
         except urllib.error.HTTPError as e:
@@ -136,7 +136,7 @@ def put(bucket, path, key, ctype):
 
 
 def check(bucket, path, key):
-    """REL-13：上传前核对同名对象。返回码见模块文档的 --check 一节。
+    """上传前核对同名对象。返回码见模块文档的 --check 一节。
 
     ★ 判据是 ETag == 本地文件的 MD5：R2 对【单次 PUT】上传的对象，ETag 就是内容的 MD5
       （与 S3 相同）；本文件的 put() 只做单次 PUT，所以 release.sh 传上去的对象都满足。

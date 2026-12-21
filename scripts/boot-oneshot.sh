@@ -9,7 +9,7 @@
 #   忘一个就静默失败（#42）：
 #     1. Android 侧**能**写 EFI 变量 —— 尽管 cmdline 里有 `efi=noruntime`。
 #        本机的 EFI 变量走高通 TrustZone 的 uefisecapp 后端，不依赖 EFI 运行时服务。
-#        （M4/M6 曾判定"写不了、只能先进救援 Ubuntu"，#42 推翻了。）
+#        （早先曾判定"写不了、只能先进救援 Ubuntu"，#42 推翻了。）
 #     2. 格式 = 4 字节属性（NV|BS|RT = 0x07，小端）+ 条目名的 **UTF-16LE** + 双字节 NUL。
 #     3. 覆盖已存在的变量前要 **`chattr -i`**，否则 write 直接 EPERM。
 #
@@ -50,7 +50,7 @@ case "${1:---list}" in
     S "[ -f $EFI/$VAR ]" && die "没清掉" || echo "✓ oneshot 已清除"
     ;;
 *)
-    # ★ S11（统一启动入口设计稿 §4.15）：systemd-boot 的启动计数条目文件名是 <id>+LEFT[-DONE].conf，
+    # ★ systemd-boot 的启动计数条目文件名是 <id>+LEFT[-DONE].conf，
     #   而 OneShot 匹配的是去掉计数之后的 <id>.conf ⇒ 传进来的名字先去掉计数，存在性检查同时认两种文件名。
     ENTRY=$(printf '%s' "$1" | sed -E 's/\+[0-9]+(-[0-9]+)?\.conf$/.conf/')
     [ "$ENTRY" != "$1" ] && echo "  （去掉启动计数：${1} → ${ENTRY}）"

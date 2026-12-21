@@ -10,9 +10,9 @@
 
 - **音频与蓝牙在长时间运行后一起卡死**（[issue #104](https://github.com/vahiru/gaokun-android/issues/104)）：有用户报告，从未复现。看门狗会把现场记录到`/data/vendor/gaokun3/hangdump-*`，请遇到的人提供。
 - **后摄S5K3L6模组的调校**：S5K3L6的调校文件（`s5k3l6.yaml`）取自Windows驱动，尚未在这种模组上标定，拍摄均匀的白色平面时边缘比中央略偏绿（红色低约5–10%）。模组EEPROM中的出厂镜头阴影标定与相位对焦标定均未使用（见[`dev/camera.md`](dev/camera.md)中"前后摄的两种模组与相机模组探测器"一节）。
-- **硬件解码的遗留问题**：`SYS_ERROR`之后重载固件时出现`invalid uc_region`，只在带诊断补丁的内核上出现过，`kernel/iris/0027`–`0033`整理固件恢复之后尚未复现，原因尚未确认。
+- **硬件解码的遗留问题**：`SYS_ERROR`之后重载固件时出现`invalid uc_region`，只在带诊断补丁的内核上出现过，`linux-patches:patches/iris/0023`–`0029`整理固件恢复之后尚未复现，原因尚未确认。
 - **硬件编码的遗留问题**：休眠唤醒后偶发一次编码无输出（固件不带码流地返回每一帧，内核记录告警，组件连续丢30帧后报错），原因不明。见[`dev/audio-video.md`](dev/audio-video.md)的"硬件视频编码"一节。
-- **Wi-Fi芯片启动失败时泄漏内存**：`ath11k_mhi_start`失败后没有释放，每次泄漏约4 MB DMA内存（`mhi.c:446-450`）。
+- **Wi-Fi芯片启动失败时泄漏内存**：`ath11k_mhi_start()`在`mhi_sync_power_up()`失败时直接返回，没有释放`mhi_prepare_for_power_up()`分配的内存，每次泄漏约4 MB DMA内存（`drivers/net/wireless/ath/ath11k/mhi.c`）。
 
 ## 二、功能开发
 
@@ -23,5 +23,5 @@
 - **固定WLAN直连的设备地址**：P2P Device的地址取自固件每次开机变化的MAC，对方设备保存的群组在平板重启后可能无法直接使用。可以为它派生与`wlan0`类似的固定地址。wpa_supplicant的`p2p_device_random_mac_addr=2`从`wlan0`使用的配置读取持久地址，而该配置每次开机都由`/vendor/etc/wifi/wpa_supplicant.conf`覆盖，并且需要框架开启P2P的MAC随机化，不能直接使用。背景见[`dev/android-bringup.md`](dev/android-bringup.md)的Wi-Fi一节。
 - **在设置里显示Android ID**，方便用户自己登记Google认证
 - **收紧SELinux策略**：rproc-kick、hexagonrpcd、bootctl的规则收窄；crDroid 17.0的`external/tinyalsa`已给`tinymix`加上`vendor_available: true`，可在`device.mk`改装`tinymix.vendor`并调整`audio-route.sh`的查找顺序，让`audioroute`不再需要`vendor_executes_system_violators`。
-- **统一启动入口的后续**：不再依赖ESP上的派生文件；AVB校验。
+- **统一启动入口的后续**：AVB校验。
 - **otapreopt**
