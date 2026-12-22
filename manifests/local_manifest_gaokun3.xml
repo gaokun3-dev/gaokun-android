@@ -130,12 +130,12 @@
   <project path="external/libcamera" name="gaokun3-dev/libcamera"
            remote="github" revision="0fe0413135239cf413a180b5778489639b3403d9" />
   <!--
-    external/mesa3d —— 换成gaokun3-dev/mesa：上游Mesa（26.3.2）加上Turnip的修正、
+    external/mesa3d —— 换成gaokun3-dev/mesa：上游Mesa（26.3.3）加上Turnip的修正、
     meson2hermetic配置与生成好的Android.bp（AOSP自带的那份不含freedreno）。设备树的vulkan.freedreno
     由它构建。分支与提交的组织见docs/dev/mesa-a17.md。revision钉在提交上。
     该路径原先是AOSP的项目，已有的源码树第一次同步时须加上repo sync的force-sync选项（见docs/BUILDING.zh-CN.md）。
   -->
   <remove-project name="platform/external/mesa3d" />
   <project path="external/mesa3d" name="gaokun3-dev/mesa"
-           remote="github" revision="eca2f80c8c9730c2fbcad223376d8cb3b168e7f7" />
+           remote="github" revision="5272815fbedfdb313c6884f66328bd11c2bddb18" />
 </manifest>
