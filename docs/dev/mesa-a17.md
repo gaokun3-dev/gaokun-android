@@ -17,8 +17,8 @@ bash gaokun3/gen-android-bp.sh --tree ~/crdroid   # 另在整棵源码树中核�
 
 | 项目 | 详情 |
 | --- | --- |
-| 当前基线 | 上游`mesa-26.3.2`（分支`mesa-26.3.2-gaokun3`） |
-| 此前的基线 | 上游`mesa-26.3.1`（分支`mesa-26.3.1-gaokun3`），以及更早的AOSP `platform/external/mesa3d` `875160ed`（`android-17.0.0_r1`，26.1.0-devel，分支`android-17.0.0_r1-gaokun3`；其上携带的12个上游回移提交已包含在26.3.1中，ANB延迟绑定改由上游`c22e4022a86`实现，见[`gpu-turnip.md`](gpu-turnip.md)） |
+| 当前基线 | 上游`mesa-26.3.3`（分支`mesa-26.3.3-gaokun3`） |
+| 此前的基线 | 上游`mesa-26.3.2`（分支`mesa-26.3.2-gaokun3`）、`mesa-26.3.1`（分支`mesa-26.3.1-gaokun3`），以及更早的AOSP `platform/external/mesa3d` `875160ed`（`android-17.0.0_r1`，26.1.0-devel，分支`android-17.0.0_r1-gaokun3`；其上携带的12个上游回移提交已包含在26.3.1中，ANB延迟绑定改由上游`c22e4022a86`实现，见[`gpu-turnip.md`](gpu-turnip.md)） |
 | 生成配置 | 上游MR !42932（26.3起）把Android配置合入`src/gfxstream/hermetic/android/`；`gaokun3/`中的配置以它为基础 |
 | AOSP的改动 | 只带入删除基于make的构建文件（AOSP `cbdd6b74cb2`，`android/Android.mk`会使构建失败）。AOSP树中的`LICENSE`由`licenses/`中的文本代替；`METADATA`、`OWNERS`、Fuchsia构建文件与检入的gfxstream代码生成结果不参与本设备的构建 |
 
@@ -33,12 +33,12 @@ bash gaokun3/gen-android-bp.sh --tree ~/crdroid   # 另在整棵源码树中核�
 
 | 步骤 | 操作内容 | 对应文件 |
 | --- | --- | --- |
-| 1 | 检查`VERSION`为`26.3.*`、`python3 >= 3.11`（需标准库`tomllib`）且工作区没有改动 | [`gaokun3/gen-android-bp.sh`](https://github.com/gaokun3-dev/mesa/blob/mesa-26.3.2-gaokun3/gaokun3/gen-android-bp.sh) |
+| 1 | 检查`VERSION`为`26.3.*`、`python3 >= 3.11`（需标准库`tomllib`）且工作区没有改动 | [`gaokun3/gen-android-bp.sh`](https://github.com/gaokun3-dev/mesa/blob/mesa-26.3.3-gaokun3/gaokun3/gen-android-bp.sh) |
 | 2 | 按固定SHA浅克隆生成器至`~/.cache/gaokun-mesa/mesonbuild-<SHA>`（或由`--generator`指定本地路径） | 同上 |
-| 3 | 清理带`The Magma GPU Project`头部的旧生成文件，执行`meson convert` | [`gaokun3/aosp_mesa3d.toml`](https://github.com/gaokun3-dev/mesa/blob/mesa-26.3.2-gaokun3/gaokun3/aosp_mesa3d.toml)、`gaokun3/dependencies.toml`、上游的`platforms.toml`与`gfxstream_workaround.txt` |
-| 4 | 后处理（见上文） | [`gaokun3/postprocess.py`](https://github.com/gaokun3-dev/mesa/blob/mesa-26.3.2-gaokun3/gaokun3/postprocess.py) |
+| 3 | 清理带`The Magma GPU Project`头部的旧生成文件，执行`meson convert` | [`gaokun3/aosp_mesa3d.toml`](https://github.com/gaokun3-dev/mesa/blob/mesa-26.3.3-gaokun3/gaokun3/aosp_mesa3d.toml)、`gaokun3/dependencies.toml`、上游的`platforms.toml`与`gfxstream_workaround.txt` |
+| 4 | 后处理（见上文） | [`gaokun3/postprocess.py`](https://github.com/gaokun3-dev/mesa/blob/mesa-26.3.3-gaokun3/gaokun3/postprocess.py) |
 | 5 | 运行`bpfmt -l`检查语法 | `gaokun3/gen-android-bp.sh` |
-| 6 | 运行`check-output.py`验证模块闭合性、编译参数与静态driconf表 | [`gaokun3/check-output.py`](https://github.com/gaokun3-dev/mesa/blob/mesa-26.3.2-gaokun3/gaokun3/check-output.py) |
+| 6 | 运行`check-output.py`验证模块闭合性、编译参数与静态driconf表 | [`gaokun3/check-output.py`](https://github.com/gaokun3-dev/mesa/blob/mesa-26.3.3-gaokun3/gaokun3/check-output.py) |
 
 ### 3.1 关键配置项（`gaokun3/`）
 
@@ -50,18 +50,18 @@ bash gaokun3/gen-android-bp.sh --tree ~/crdroid   # 另在整棵源码树中核�
 
 ### 3.2 提交
 
-每个基线一个分支，命名为`<基线>-gaokun3`，当前为`mesa-26.3.2-gaokun3`。换基线时新建分支，旧分支不强制推送，以免旧版本local manifest钉住的提交失效。基线之上依次为尚未合入上游的提交、本项目的通用修改、只针对Android或个别应用的修改、Android构建所需的调整、meson2hermetic配置（`gaokun3: Add the meson2hermetic configuration`）与生成的`Android.bp`（`gaokun3: Regenerate the Android.bp files`）；此后的提交追加在末尾，换基线时再按此顺序整理。
+每个基线一个分支，命名为`<基线>-gaokun3`，当前为`mesa-26.3.3-gaokun3`。换基线时新建分支，旧分支不强制推送，以免旧版本local manifest钉住的提交失效。基线之上依次为尚未合入上游的提交、本项目的通用修改、只针对Android或个别应用的修改、Android构建所需的调整、meson2hermetic配置（`gaokun3: Add the meson2hermetic configuration`）与生成的`Android.bp`（`gaokun3: Regenerate the Android.bp files`）；此后的提交追加在末尾，换基线时再按此顺序整理。
 
 | 提交 | 来源 | 作用 |
 | --- | --- | --- |
 | `tu: Check the copied plane for R8G8 tile layout in image copies`至`freedreno/fdl: Support P010 formats`（6个） | 上游MR !45721（尚未合入） | Turnip支持P010（`VK_FORMAT_G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16`），配合`minigbm`开启10-bit视频零拷贝渲染 |
 | `tu: Allow preemption on a6xx and expose the realtime queue priority` | 本项目 | msm上的A6xx队列也声明`MSM_SUBMITQUEUE_ALLOW_PREEMPT`；内核有多个ring时声明REALTIME队列优先级。依赖上游`ebdcf841`（26.2起包含），必须与`linux-patches:patches/drm/0011`同时发布（详见[`gpu-turnip.md`](gpu-turnip.md)） |
 | `ir3: Write zero for undefined phi sources` | 本项目 | φ的来源是未定义值时，ir3在前驱块末尾写入0，与`emit_undef()`对其他未定义值的处理一致；修正读取未初始化变量的应用（如小米天气）读到寄存器中的残留值（详见[`gpu-turnip.md`](gpu-turnip.md)第十节） |
+| `tu: Clamp and pad dynamic descriptor offset constant loads` | 本项目 | 在`tu6_emit_dynamic_offset()`中按`xs->constlen`裁剪与按4-dword对齐填充负载长度，避免GPL管线在A6xx上向常量寄存器发出越界加载（`empty_fs`的`dynamic_offset_loc = UINT32_MAX`初始化已由上游26.3.3的`9f1f1cce`合入） |
 | `vulkan,tu: Drop waits on binary semaphores nothing will signal` | 本项目 | 新增driconf选项`tu_drop_unsignaled_binary_waits`，只对微信打开：丢弃对没有signal的二值信号量的等待，避免微信的Impeller重复等待acquire信号量时卡死在`vkQueueSubmit`（详见[`gpu-turnip.md`](gpu-turnip.md)） |
 | `tu: Add tu_dont_care_as_store and enable it for Genshin Impact` | 本项目 | 新增driconf选项`tu_dont_care_as_store`（应用传入的`STORE_OP_DONT_CARE`按`STORE_OP_STORE`处理），与`tu_dont_care_as_load`一起只对原神的国际服、国服和B服打开，修正水面在部分帧中消失；`tu_dont_care_as_load`也改为只作用于应用传入的附件（详见[`gpu-turnip.md`](gpu-turnip.md)） |
 | `android: remove make-based build files again` | AOSP `cbdd6b74cb2` | 删除`android/Android.mk`与`android/mesa3d_cross.mk` |
-| `gfxstream: hermetic: add -fzero-init-padding-bits=unions to fails` | 上游`73aa4905`（已合入`main`，未入26.3.2） | 在`platforms.toml`中标记GCC 15专用参数`-fzero-init-padding-bits=unions`为Clang不支持，避免生成的`Android.bp`带入该参数导致Clang报错 |
-| `tu: Initialize dynamic_offset_loc to UINT32_MAX and clamp constant loads` | 本项目 | 在`tu_shader_init()`中将`dynamic_offset_loc`初始化为`UINT32_MAX`，并在`tu6_emit_dynamic_offset()`中按`xs->constlen`裁剪与对齐负载长度，避免无片元着色器管线（`empty_fs`）与GPL管线在A6xx上向`CONSTLEN=0`发出越界常量加载导致GMEM分块渲染出现局部花块 |
+| `gfxstream: hermetic: add -fzero-init-padding-bits=unions to fails` | 上游`73aa4905`（已合入`main`，未入26.3.3） | 在`platforms.toml`中标记GCC 15专用参数`-fzero-init-padding-bits=unions`为Clang不支持，避免生成的`Android.bp`带入该参数导致Clang报错 |
 
 26.2起driconf选项由各驱动的`*_drirc_gen.py`声明，选项名带驱动前缀（`tu_`），应用条目在`src/freedreno/vulkan/00-turnip-defaults.conf`中；26.1基线上对应的选项名为`vk_drop_unsignaled_binary_waits`、`vk_dont_care_as_store`与`vk_dont_care_as_load`。
 
