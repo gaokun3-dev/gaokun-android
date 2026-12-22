@@ -55,14 +55,14 @@ Note also that the user data partition of this system is not encrypted: anyone w
 
 ## Downloads
 
-The installers and the system installation files are on the [Releases page](https://github.com/vahiru/gaokun-android/releases):
+The installers are on the [installer Releases page](https://github.com/gaokun3-dev/installer/releases), and the system installation files are on the [Gaokun Android Releases page](https://github.com/gaokun3-dev/gaokun-android/releases):
 
 | File | Purpose | Release |
 |---|---|---|
-| `gaokun-android-windows-installer-<version>-arm64.zip` | Windows installer | `windows-installer-v<version>` |
-| `gaokun3-live-<version>-android-<system version>.iso` | Live installer carrying the installation files of that system version (about 1.5 GB); write it to a USB drive and install | `live-installer-v<version>-for-<system version>` |
+| `gaokun-android-windows-installer-<version>-arm64.zip` | Windows installer | `windows-installer-v<version>` (`installer` repo) |
+| `gaokun3-live-<version>-android-<system version>.iso` | Live installer carrying the installation files of that system version (about 1.5 GB); write it to a USB drive and install | `live-installer-v<version>-for-<system version>` (`installer` repo) |
 | `gaokun3-live-<version>-for-<system version>.iso` | Live installer without system installation files (about 180 MB); used by the Windows installer to create installation media, and usually not needed otherwise | Same as above |
-| `boot.img`, `super.img.zst`, `install-artifacts.sha256` | System installation files | The release of each system version |
+| `boot.img`, `super.img.zst`, `install-artifacts.sha256` | System installation files | Each system release (`gaokun-android` repo) |
 
 Each time a system version is released, a Live installer carrying that version's system installation files is released along with it; download the latest one. The Windows installer downloads the system installation files and the Live installer itself, so you do not need to download them manually when you use it. Checksums are in the `.sha256` file, `SHA256SUMS` and `install-artifacts.sha256` of the same release.
 

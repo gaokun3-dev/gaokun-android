@@ -7,7 +7,7 @@
 | Install / update / remove | [INSTALL.md](INSTALL.md) | [INSTALL.zh-CN.md](INSTALL.zh-CN.md) |
 | Questions & troubleshooting | [FAQ.md](FAQ.md) | [FAQ.zh-CN.md](FAQ.zh-CN.md) |
 | Known limitations, unsupported features | [known-limitations.md](known-limitations.md) | [known-limitations.zh-CN.md](known-limitations.zh-CN.md) |
-| Release notes | [relnotes/](relnotes/) (latest: [v1.0.0](relnotes/v1.0.0.md)) | [relnotes/](relnotes/)（最新：[v1.0.0](relnotes/v1.0.0.zh-CN.md)；v1.0.0-rc.1起提供中文版） |
+| Release notes | [relnotes/](relnotes/) (latest: [v1.1.0](relnotes/v1.1.0.md)) | [relnotes/](relnotes/)（最新：[v1.1.0](relnotes/v1.1.0.zh-CN.md)；v1.0.0-rc.1起提供中文版） |
 
 项目总览与硬件支持状态表位于仓库根目录的[README.md](../README.md)与[README.zh-CN.md](../README.zh-CN.md)。
 

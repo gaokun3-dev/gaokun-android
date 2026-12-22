@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://t.me/gaokunAndroid"><img alt="Telegram频道：gaokunAndroid" src="https://img.shields.io/badge/Telegram-gaokunAndroid-26A5E4?logo=telegram&logoColor=white"></a>
   <a href="https://qm.qq.com/q/3VIV2KY6o0"><img alt="QQ群：920133252" src="https://img.shields.io/badge/QQ%E7%BE%A4-920133252-12B7F5?logo=qq&logoColor=white"></a>
-  <a href="https://github.com/vahiru/gaokun-android/releases/tag/v1.0.0"><img alt="最新版本：1.0.0" src="https://img.shields.io/badge/Latest-1.0.0-brightgreen"></a>
+  <a href="https://github.com/gaokun3-dev/gaokun-android/releases/tag/v1.1.0"><img alt="最新版本：1.1.0" src="https://img.shields.io/badge/Latest-1.1.0-brightgreen"></a>
 </p>
 
 ## 现状
@@ -55,17 +55,17 @@
 
 ## 安装
 
-从[**Releases**](https://github.com/vahiru/gaokun-android/releases)页面下载最新版，详细安装操作请见[`docs/INSTALL.zh-CN.md`](docs/INSTALL.zh-CN.md)（英文版[`docs/INSTALL.md`](docs/INSTALL.md)）。安装前**必须关闭Secure Boot**。
+从[**安装器Releases**](https://github.com/gaokun3-dev/installer/releases)页面下载最新版安装器（系统镜像位于本仓库[**Releases**](https://github.com/gaokun3-dev/gaokun-android/releases)页面），详细安装操作请见[`docs/INSTALL.zh-CN.md`](docs/INSTALL.zh-CN.md)（英文版[`docs/INSTALL.md`](docs/INSTALL.md)）。安装前**必须关闭Secure Boot**。
 
 目前有两种安装器可供选择：
 
 | | Windows安装器 | Live安装器 |
 |---|---|---|
-| 支持的操作 | 安装到系统磁盘的未分配空间（与Windows双系统）；卸载Android；制作独立安装介质（Live安装器） | 保留现有系统（双系统）；清除整个磁盘；重新安装Android（默认清除数据，可选保留）；删除分区；删除安装器分区 |
+| 支持的操作 | 安装到系统磁盘的未分配空间（与Windows双系统）；修复引导；卸载Android；制作独立安装介质（Live安装器） | 保留现有系统（双系统）；清除整个磁盘；重新安装Android（默认清除数据，可选保留）；删除分区；删除安装器分区 |
 | 运行方式 | 在机器上的Windows中运行 | 从U盘或本机磁盘上的安装器分区启动 |
 | 系统安装文件 | 联网下载最新版本，或使用已下载的本地文件 | 随安装介质附带，安装时不联网 |
-| 获取方式 | [Releases](https://github.com/vahiru/gaokun-android/releases)页面中的`Windows installer`发布 | [Releases](https://github.com/vahiru/gaokun-android/releases)页面中的`Live installer`发布 |
-| 最新版本 | [Windows安装器0.2.1](https://github.com/vahiru/gaokun-android/releases/tag/windows-installer-v0.2.1) | [Live安装器0.2.0（v1.0.0）](https://github.com/vahiru/gaokun-android/releases/tag/live-installer-v0.2.0-for-v1.0.0) |
+| 获取方式 | [安装器Releases](https://github.com/gaokun3-dev/installer/releases)页面中的`Windows installer`发布 | [安装器Releases](https://github.com/gaokun3-dev/installer/releases)页面中的`Live installer`发布 |
+| 最新版本 | [Windows安装器0.3.0](https://github.com/gaokun3-dev/installer/releases/tag/windows-installer-v0.3.0) | [Live安装器0.3.0（v1.1.0）](https://github.com/gaokun3-dev/installer/releases/tag/live-installer-v0.3.0-for-v1.1.0) |
 
 清除整个磁盘安装的默认分区布局：
 
