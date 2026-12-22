@@ -54,14 +54,14 @@
 
 ## 下载
 
-安装器与系统安装文件都在[Releases页面](https://github.com/vahiru/gaokun-android/releases)：
+安装器位于[安装器Releases页面](https://github.com/gaokun3-dev/installer/releases)，系统安装文件位于[Gaokun Android Releases页面](https://github.com/gaokun3-dev/gaokun-android/releases)：
 
 | 文件 | 用途 | 所在的发布 |
 |---|---|---|
-| `gaokun-android-windows-installer-<版本>-arm64.zip` | Windows安装器 | `windows-installer-v<版本>` |
-| `gaokun3-live-<版本>-android-<系统版本>.iso` | Live安装器，附带该系统版本的安装文件（约1.5 GB），写入U盘后即可安装 | `live-installer-v<版本>-for-<系统版本>` |
+| `gaokun-android-windows-installer-<版本>-arm64.zip` | Windows安装器 | `windows-installer-v<版本>`（`installer`仓库） |
+| `gaokun3-live-<版本>-android-<系统版本>.iso` | Live安装器，附带该系统版本的安装文件（约1.5 GB），写入U盘后即可安装 | `live-installer-v<版本>-for-<系统版本>`（`installer`仓库） |
 | `gaokun3-live-<版本>-for-<系统版本>.iso` | Live安装器，不带系统安装文件（约180 MB），供Windows安装器制作安装介质使用，一般无需下载 | 同上 |
-| `boot.img`、`super.img.zst`、`install-artifacts.sha256` | 系统安装文件 | 各系统版本的发布 |
+| `boot.img`、`super.img.zst`、`install-artifacts.sha256` | 系统安装文件 | 各系统版本的发布（`gaokun-android`仓库） |
 
 每个系统版本发布后，都会随之发布一版附带该版本系统安装文件的Live安装器，请下载最新的一版。使用Windows安装器时，系统安装文件和Live安装器都由它下载，不需要手动下载。各文件的校验值见同一发布中的`.sha256`文件、`SHA256SUMS`和`install-artifacts.sha256`。
 

@@ -7,7 +7,7 @@ Unofficial port of crDroid 13 for Huawei MateBook E Go (gaokun3).
 <p align="center">
   <a href="https://t.me/gaokunAndroid"><img alt="Telegram channel: gaokunAndroid" src="https://img.shields.io/badge/Telegram-gaokunAndroid-26A5E4?logo=telegram&logoColor=white"></a>
   <a href="https://qm.qq.com/q/3VIV2KY6o0"><img alt="QQ group: 920133252" src="https://img.shields.io/badge/QQ%20Group-920133252-12B7F5?logo=qq&logoColor=white"></a>
-  <a href="https://github.com/vahiru/gaokun-android/releases/tag/v1.0.0"><img alt="Latest release: 1.0.0" src="https://img.shields.io/badge/Latest-1.0.0-brightgreen"></a>
+  <a href="https://github.com/gaokun3-dev/gaokun-android/releases/tag/v1.1.0"><img alt="Latest release: 1.1.0" src="https://img.shields.io/badge/Latest-1.1.0-brightgreen"></a>
 </p>
 
 ## Status
@@ -55,17 +55,17 @@ Beyond hardware bring-up, we have added the following features on top of crDroid
 
 ## Installing
 
-Download the latest version from the [**Releases**](https://github.com/vahiru/gaokun-android/releases) page; the full installation steps are in [`docs/INSTALL.md`](docs/INSTALL.md) (Chinese: [`docs/INSTALL.zh-CN.md`](docs/INSTALL.zh-CN.md)). **Secure Boot must be disabled** before installing.
+Download the latest installer from the [**installer Releases**](https://github.com/gaokun3-dev/installer/releases) page (system images are on this repository's [**Releases**](https://github.com/gaokun3-dev/gaokun-android/releases) page); the full installation steps are in [`docs/INSTALL.md`](docs/INSTALL.md) (Chinese: [`docs/INSTALL.zh-CN.md`](docs/INSTALL.zh-CN.md)). **Secure Boot must be disabled** before installing.
 
 There are two installers to choose from:
 
 | | Windows installer | Live installer |
 |---|---|---|
-| What it does | Installs into unallocated space on the system disk (dual boot with Windows); uninstalls Android; creates standalone installation media (Live installer) | Keep existing system (dual boot); erase entire disk; reinstall Android (user data is erased by default and can be kept); delete partitions; delete installer partition |
+| What it does | Installs into unallocated space on the system disk (dual boot with Windows); repairs boot files; uninstalls Android; creates standalone installation media (Live installer) | Keep existing system (dual boot); erase entire disk; reinstall Android (user data is erased by default and can be kept); delete partitions; delete installer partition |
 | How it runs | Inside the Windows installed on the machine | Started from a USB drive or from the installer partition on the internal disk |
 | System installation files | The latest release is downloaded, or files you have already downloaded are used | Carried on the installation media; no network is used during installation |
-| Where to get it | The `Windows installer` releases on the [Releases](https://github.com/vahiru/gaokun-android/releases) page | The `Live installer` releases on the [Releases](https://github.com/vahiru/gaokun-android/releases) page |
-| Latest version | [Windows installer 0.2.1](https://github.com/vahiru/gaokun-android/releases/tag/windows-installer-v0.2.1) | [Live installer 0.2.0 (v1.0.0)](https://github.com/vahiru/gaokun-android/releases/tag/live-installer-v0.2.0-for-v1.0.0) |
+| Where to get it | The `Windows installer` releases on the [installer Releases](https://github.com/gaokun3-dev/installer/releases) page | The `Live installer` releases on the [installer Releases](https://github.com/gaokun3-dev/installer/releases) page |
+| Latest version | [Windows installer 0.3.0](https://github.com/gaokun3-dev/installer/releases/tag/windows-installer-v0.3.0) | [Live installer 0.3.0 (v1.1.0)](https://github.com/gaokun3-dev/installer/releases/tag/live-installer-v0.3.0-for-v1.1.0) |
 
 Default partition layout after erasing the entire disk:
 
