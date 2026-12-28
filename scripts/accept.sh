@@ -113,12 +113,13 @@ info "设备当前 persist.vendor.gaokun3.allow_suspend = [$(R 'getprop persist.
 
 # ── A5 自研服务与 SELinux 域 ──
 sect "A5 自研服务与域"
-for s in hangdump vendor.usb-gaokun3 vendor.boot-gaokun3 vendor.camera-provider-gaokun3 \
+for s in hangdump vendor.usb-gaokun3 vendor.usb-gadget-gaokun3 vendor.boot-gaokun3 vendor.camera-provider-gaokun3 \
          vendor.sensors-gaokun3 vendor.light-gaokun3 vendor.thermal-gaokun3; do
     chk A5 "$(R "getprop init.svc.$s")" running "init.svc.$s"
 done
 PSZ=$(R 'ps -AZ -o LABEL,PID,ARGS 2>/dev/null')
-for e in "hal_usb_default:android.hardware.usb-service.gaokun3"; do
+for e in "hal_usb_default:android.hardware.usb-service.gaokun3" \
+         "hal_usb_gadget_default:android.hardware.usb.gadget-service.gaokun3"; do
     d=${e%%:*}; c=${e#*:}
     if echo "$PSZ" | grep -F "$c" | grep -q "u:r:$d:s0"; then pass A5 "$c 跑在 u:r:$d:s0"
     else fail A5 "$c 不在 u:r:$d:s0（实际：$(echo "$PSZ" | grep -F "$c" | awk '{print $1}' | head -1)）"; fi
@@ -163,6 +164,15 @@ info "$(grep -m1 -E '^Wi-Fi is' "$OUT/dumpsys-wifi.txt")；$(grep -m1 -o 'curren
 sect "A9 USB 服务"
 chk A9 "$(R 'service check usb' | sed 's/.*: //')" found "service usb"
 R 'pm list features' | grep -qx "feature:android.hardware.usb.host" && pass A9 "feature android.hardware.usb.host" || fail A9 "缺 feature android.hardware.usb.host"
+R 'pm list features' | grep -qx "feature:android.hardware.usb.accessory" && pass A9 "feature android.hardware.usb.accessory" || fail A9 "缺 feature android.hardware.usb.accessory"
+chk A9 "$(R 'getprop ro.usb.userspace.aoa.enabled')" true "ro.usb.userspace.aoa.enabled"
+chk A9 "$(R 'getprop init.svc.aoad')" running "init.svc.aoad"
+chk A9 "$(R 'service check aoad' | sed 's/.*: //')" found "service aoad"
+chk A9 "$(R 'test -e /dev/usb-ffs/ctrl/ep0 && echo 在 || echo 无')" 在 "/dev/usb-ffs/ctrl/ep0"
+chk A9 "$(R 'test -e /dev/usb-ffs/aoa/ep0 && echo 在 || echo 无')" 在 "/dev/usb-ffs/aoa/ep0"
+chk A9 "$(R 'test -e /dev/usb-ffs/aoa/ep1 && echo 在 || echo 无')" 在 "/dev/usb-ffs/aoa/ep1"
+if R 'ls -Z /dev/usb-ffs/aoa/ep1 2>/dev/null' | grep -q 'u:object_r:usbaccessory_device:s0'; then pass A9 "/dev/usb-ffs/aoa/ep1 标签 usbaccessory_device"
+else fail A9 "/dev/usb-ffs/aoa/ep1 标签不是 usbaccessory_device"; fi
 
 # ── A10 NTP 与时间 ──
 sect "A10 NTP"
