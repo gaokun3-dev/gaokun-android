@@ -64,8 +64,8 @@ SC8280XP在`gaokun3`上启用了3个DWC3控制器，各自的角色能力不同�
 
 | 控制器地址 | DT别名 | 物理位置 | 支持角色（`role`） | 说明 |
 |---|---|---|---|---|
-| `a600000.usb` | `usb_0` | **靠近电源键的机身USB-C口**（Type-C `port0`） | `host` / `device`（OTG） | 唯一支持peripheral（`udc` / USB Gadget / `adb`）的端口，绑定`a600000.usb-role-switch` |
-| `a800000.usb` | `usb_1` | **另一侧机身USB-C口**（Type-C `port1`） | 仅`host` | 硬件与设备树配置为纯Host模式，连接电脑不会枚举USB `adb` |
+| `a600000.usb` | `usb_0` | **靠近电源键的机身USB-C口**（Type-C `port0`） | `host` / `device`（OTG） | 唯一支持peripheral（`udc` / USB Gadget / `adb` / AOA v2）的端口，绑定`a600000.usb-role-switch`；AOA由`IUsbGadget` V2 HAL（设备树`usb-gadget/`）与Android 17用户态`aoad`（`/dev/usb-ffs/{ctrl,aoa}`）实现，无需内核`f_accessory`补丁 |
+| `a800000.usb` | `usb_1` | **另一侧机身USB-C口**（Type-C `port1`） | 仅`host` | 硬件与设备树配置为纯Host模式，连接电脑不会枚举USB `adb`或进入AOA设备模式 |
 | `a400000.usb` | `usb_2` | 底部磁吸键盘POGO接口 | 仅`host` | 内部多端口控制器，专用于原装键盘盖 |
 
 - **USB角色切换与休眠行为**：
