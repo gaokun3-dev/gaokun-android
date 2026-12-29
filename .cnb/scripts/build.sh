@@ -17,6 +17,9 @@
 #   GK3_RELEASE_TAG  可选统一Release标签（供GitHub Actions对齐CNB与GitHub两侧tag）
 #   GK3_CANARY_KEEP  Canary公开Release滚动保留数量（默认 10）
 #   GK3_NO_CCACHE    1=禁用ccache
+#   GK3_CCACHE_MAX_SIZE           ccache容量上限（默认 80G）
+#   GK3_CCACHE_UPLOAD_MIN_MISSES  命中已有ccache基线时触发L2重传的最低新增未命中数（默认 200）
+#   GK3_FORCE_CCACHE_UPLOAD       1=强制刷新L2跨节点ccache快照
 #   GK3_CLEAN_OUT          1=强制清空out/执行全量干净编译（candidate模式始终强制清空）
 #   GK3_BUILD_JOBS         编译并发度（默认64核封顶48，其余取nproc）
 #   GK3_REPO_CACHE_TAG     L2跨节点.repo快照Release标签（默认 cache-crdroid-17.0）
@@ -47,6 +50,9 @@ PACK_ONLY=${GK3_PACK_ONLY:-0}
 NO_REPO_CACHE=${GK3_NO_REPO_CACHE:-0}
 REQUIRE_REPO_CACHE=${GK3_REQUIRE_REPO_CACHE:-0}
 CCACHE_CACHE_TAG=${GK3_CCACHE_CACHE_TAG:-cache-ccache-17.0}
+CCACHE_MAX_SIZE=${GK3_CCACHE_MAX_SIZE:-80G}
+CCACHE_UPLOAD_MIN_MISSES=${GK3_CCACHE_UPLOAD_MIN_MISSES:-200}
+FORCE_CCACHE_UPLOAD=${GK3_FORCE_CCACHE_UPLOAD:-0}
 BLOBS_REPO=${GK3_BLOBS_REPO:-gzx7301/gaokun3-blobs}
 DIST_REPO=${GK3_DIST_REPO:-gzx7301/gaokun-android-dist}
 TARGET_REPO=${CNB_REPO_SLUG:-gzx7301/gaokun-android}
@@ -79,7 +85,7 @@ exec > >(tee -a "$LOG") 2>&1
 die() { echo "错误：$*" >&2; exit 1; }
 
 echo "=== CNB build environment diagnostics ==="
-echo "mode=$MODE target_repo=$TARGET_REPO branch=$SRC_BRANCH sha=$SRC_SHA version=${GK3_VER:-<unset>} dev_build=$DEV_BUILD no_ccache=$NO_CCACHE clean_out=$CLEAN_OUT repo_cache_tag=$REPO_CACHE_TAG pack_only=$PACK_ONLY require_repo_cache=$REQUIRE_REPO_CACHE"
+echo "mode=$MODE target_repo=$TARGET_REPO branch=$SRC_BRANCH sha=$SRC_SHA version=${GK3_VER:-<unset>} dev_build=$DEV_BUILD no_ccache=$NO_CCACHE ccache_max_size=$CCACHE_MAX_SIZE clean_out=$CLEAN_OUT repo_cache_tag=$REPO_CACHE_TAG pack_only=$PACK_ONLY require_repo_cache=$REQUIRE_REPO_CACHE"
 uname -a
 echo "nproc=$(nproc)"
 free -h || true
@@ -177,7 +183,7 @@ fi
 
 # ------------------------------ warmup-repo / test / candidate ------------------------------
 # 使用CNB 512 GiB CoW缓存卷直接承载源码树与out/（避免软链.repo或out导致repo/Siso/sbox相对路径错位）。
-# canary/test模式下保留$SRC/out供CoW持久化增量编译（实测out约150G+源码139G+ccache 10G≈300G < 512G），
+# canary/test模式下保留$SRC/out供CoW持久化增量编译（实测源码139G+out约116G-150G+ccache上限80G<=369G < 512G），
 # 结束时仅清理体积庞大的打包zip与target_files中间包；candidate模式或GK3_CLEAN_OUT=1时强制清空$SRC/out。
 if [ -d /cache/crdroid ] && [ -w /cache/crdroid ]; then
     SRC=/cache/crdroid
@@ -587,6 +593,7 @@ restore_ccache_cache() {
     mb=$(du -sm "$ccd" 2>/dev/null | cut -f1 || echo 0)
     if [ "${mb:-0}" -ge 100 ]; then
         echo "ccache L1 cache hit: $ccd (${mb}MB)"
+        CCACHE_SEEDED=1
         return 0
     fi
     local dl_dir=$W/ccache-dl
@@ -620,6 +627,7 @@ restore_ccache_cache() {
         && ( cd "$dl_dir" && sha256sum -c ccache-17.0.sha256 ) \
         && ( cd "$dl_dir" && cat "${parts[@]}" | zstd -d -T0 | tar -xf - -C "$ccd" ); then
         echo "ccache restored ($(du -sh "$ccd" 2>/dev/null | cut -f1 || echo '?')) in $(( $(date +%s) - t0 ))s"
+        CCACHE_SEEDED=1
     else
         echo "ccache L2 restore failed; continuing cold"
     fi
@@ -653,6 +661,7 @@ elif [ -d "$SRC/out" ]; then
 fi
 mkdir -p "$SRC/out"
 CCD=""
+CCACHE_SEEDED=0
 if [ "$NO_CCACHE" != "1" ]; then
     CCD=/cache/ccache
     if [ ! -d "$CCD" ] || [ ! -w "$CCD" ]; then
@@ -663,9 +672,9 @@ if [ "$NO_CCACHE" != "1" ]; then
     export USE_CCACHE=1
     export CCACHE_EXEC=$(command -v ccache)
     export CCACHE_DIR=$CCD
-    ccache -o compression=true -o direct_mode=false -M 20G >/dev/null
+    ccache -o compression=true -o direct_mode=false -M "$CCACHE_MAX_SIZE" >/dev/null
     ccache -z >/dev/null
-    echo "ccache dir=$CCD max=20G direct_mode=false"
+    echo "ccache dir=$CCD max=$CCACHE_MAX_SIZE direct_mode=false seeded=$CCACHE_SEEDED"
 fi
 
 export BUILD_NUMBER=$(date -u +%Y%m%d%H%M%S)
@@ -718,12 +727,28 @@ if [ "$mrc" -ne 0 ]; then
     fi
     free -h || true
 fi
-[ "$NO_CCACHE" != "1" ] && ccache -s || true
+CCACHE_MISSES=""
+if [ "$NO_CCACHE" != "1" ]; then
+    ccache_stats=$(ccache -s 2>/dev/null || true)
+    printf '%s\n' "$ccache_stats"
+    CCACHE_MISSES=$(printf '%s\n' "$ccache_stats" | awk '/^[[:space:]]*Misses:/ {print $2; exit}')
+fi
 df -h
 set -eu
-# 无论m成功或失败，均尽力将ccache上传至L2跨节点缓存，避免节点漂移或末尾报错丢失缓存
+# 无论m成功或失败，当尚无ccache基线、强制指定或本轮新增未命中达到阈值时，尽力刷新L2跨节点缓存；
+# 小幅增量构建跳过L2整包重传（L1 CoW卷已原生保留本轮新增缓存），避免大容量ccache拖慢发布。
 if [ "$NO_CCACHE" != "1" ] && [ -n "$CCD" ]; then
-    pack_and_upload_ccache_cache "$CCD" || echo "警告：L2 ccache上传失败，不影响构建主流程"
+    need_ccache_upload=0
+    if [ "$FORCE_CCACHE_UPLOAD" = "1" ] || [ "$CCACHE_SEEDED" != "1" ]; then
+        need_ccache_upload=1
+    elif [[ "$CCACHE_MISSES" =~ ^[0-9]+$ ]] && [ "$CCACHE_MISSES" -ge "$CCACHE_UPLOAD_MIN_MISSES" ]; then
+        need_ccache_upload=1
+    fi
+    if [ "$need_ccache_upload" = "1" ]; then
+        pack_and_upload_ccache_cache "$CCD" || echo "警告：L2 ccache上传失败，不影响构建主流程"
+    else
+        echo "ccache L2 upload skipped (seeded=$CCACHE_SEEDED misses=${CCACHE_MISSES:-unknown} < threshold=$CCACHE_UPLOAD_MIN_MISSES; L1 CoW retained)"
+    fi
 fi
 [ "$mrc" -eq 0 ] || die "m bacon superimage 失败（rc=$mrc）"
 
