@@ -44,6 +44,7 @@ echo $?        # 0 = 无FAIL；1 = 有FAIL；2 = adb不通或中途掉线（不�
 | 音频与蓝牙（`audio/`、`effects/`、`speakerfx/`、`micarray/`、`denoise/`） | 扬声器音效三档（关闭/低音增强/华为Histen）切换且不影响耳机；外放通话回声消除与各场景麦克风降噪开关；蓝牙耳机通话双向语音与切回平板 | [audio-video.md](audio-video.md) |
 | 触摸屏与手写笔（`input/`、`stylus/`、`parts/`） | 防误触开关与游戏自动关闭联动；手写笔平滑档位、双击默认“关”、断开与吸附重连、未配对/笔尖松动提示及跨设备后吸附恢复；验证“MateBook E Go设置”总入口与控制中心自动添加的3个磁贴联动 | [palm-rejection.md](palm-rejection.md)、[stylus.md](stylus.md) |
 | 跨设备通行密钥（`vendor-gapps/`） | 在Google Play服务更新完成后，选择使用其他手机或平板电脑登录，确认二维码持续显示。两端开启蓝牙并联网，用已保存通行密钥的手机扫码，确认登录或取消后能返回应用。不要在报告中附上二维码或账号信息 | [GApps补丁](https://github.com/gaokun3-dev/crdroid-patches/tree/lineage-24.0/patches/vendor-gapps) |
+| 游戏Wi-Fi低延迟（`frameworks-base/0015`） | 亮屏并连接Wi-Fi，启动声明为游戏或已加入游戏空间的应用。`adb shell dumpsys wifi`中应有`GameManagerService`的低延迟锁，`adb shell su -c 'iw dev wlan0 get power_save'`应显示`Power save: off`。保持游戏在前台，重连Wi-Fi后再确认一次。退出最后一个前台游戏或熄屏后，若无其他请求，稍候应恢复为`Power save: on` | [gaming.md](gaming.md) |
 | Wi-Fi、热点与WLAN直连（`wifi/`、`packages-modules-wifi/`） | 确认重启后`wlan0`稳定MAC不变、国家码与2.4 GHz 12/13信道正常；STA+AP并发与WPA2/WPA3混合路由稳定；WLAN直连发现连接与开启热点时的互斥行为；息屏期间推送唤醒与断线自动回连 | [android-bringup.md](android-bringup.md) |
 
 ## 4. 日常观察与按需测量
