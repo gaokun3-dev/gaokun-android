@@ -17,6 +17,7 @@
 #   GK3_RELEASE_TAG  可选统一Release标签（供GitHub Actions对齐CNB与GitHub两侧tag）
 #   GK3_CANARY_KEEP  Canary公开Release滚动保留数量（默认 10）
 #   GK3_NO_CCACHE    1=禁用ccache
+#   GK3_CLEAN_OUT          1=强制清空out/执行全量干净编译（candidate模式始终强制清空）
 #   GK3_BUILD_JOBS         编译并发度（默认64核封顶48，其余取nproc）
 #   GK3_REPO_CACHE_TAG     L2跨节点.repo快照Release标签（默认 cache-crdroid-17.0）
 #   GK3_PACK_ONLY          1=仅在warmup-repo模式下打包上传本地已存在的.repo（跳过repo sync）
@@ -40,6 +41,7 @@ DEV_BUILD=${GK3_DEV_BUILD:-0}
 RELEASE_TAG=${GK3_RELEASE_TAG:-}
 CANARY_KEEP=${GK3_CANARY_KEEP:-10}
 NO_CCACHE=${GK3_NO_CCACHE:-0}
+CLEAN_OUT=${GK3_CLEAN_OUT:-0}
 REPO_CACHE_TAG=${GK3_REPO_CACHE_TAG:-cache-crdroid-17.0}
 PACK_ONLY=${GK3_PACK_ONLY:-0}
 NO_REPO_CACHE=${GK3_NO_REPO_CACHE:-0}
@@ -77,7 +79,7 @@ exec > >(tee -a "$LOG") 2>&1
 die() { echo "错误：$*" >&2; exit 1; }
 
 echo "=== CNB build environment diagnostics ==="
-echo "mode=$MODE target_repo=$TARGET_REPO branch=$SRC_BRANCH sha=$SRC_SHA version=${GK3_VER:-<unset>} dev_build=$DEV_BUILD no_ccache=$NO_CCACHE repo_cache_tag=$REPO_CACHE_TAG pack_only=$PACK_ONLY require_repo_cache=$REQUIRE_REPO_CACHE"
+echo "mode=$MODE target_repo=$TARGET_REPO branch=$SRC_BRANCH sha=$SRC_SHA version=${GK3_VER:-<unset>} dev_build=$DEV_BUILD no_ccache=$NO_CCACHE clean_out=$CLEAN_OUT repo_cache_tag=$REPO_CACHE_TAG pack_only=$PACK_ONLY require_repo_cache=$REQUIRE_REPO_CACHE"
 uname -a
 echo "nproc=$(nproc)"
 free -h || true
@@ -174,9 +176,9 @@ EOF
 fi
 
 # ------------------------------ warmup-repo / test / candidate ------------------------------
-# 使用CNB 512 GiB CoW缓存卷直接承载源码树（避免软链.repo或out导致repo/Siso/sbox相对路径错位）。
-# out作为$SRC/out真实目录参与构建（实测91%约134G + 源码139G + ccache 10G = 283G < 512G），
-# 并在上传产物完成后删除$SRC/out，避免把编译中间产物持久化回CoW卷。
+# 使用CNB 512 GiB CoW缓存卷直接承载源码树与out/（避免软链.repo或out导致repo/Siso/sbox相对路径错位）。
+# canary/test模式下保留$SRC/out供CoW持久化增量编译（实测out约150G+源码139G+ccache 10G≈300G < 512G），
+# 结束时仅清理体积庞大的打包zip与target_files中间包；candidate模式或GK3_CLEAN_OUT=1时强制清空$SRC/out。
 if [ -d /cache/crdroid ] && [ -w /cache/crdroid ]; then
     SRC=/cache/crdroid
     echo "source cache: using CoW volume $SRC"
@@ -204,8 +206,8 @@ if [ "$MODE" != "warmup-repo" ]; then
     trap cleanup_kernel EXIT
 fi
 
-# 2. 清理缓存源码树中每次构建必须重新铺入/易残留的路径（保留.gitignore下已校验的预置文件）
-rm -rf "$SRC/out" "$SRC/device/huawei/gaokun3/prebuilt-boot" "$SRC/device/huawei/gaokun3/adb_keys"
+# 2. 清理缓存源码树中每次构建必须重新铺入/易残留的路径（保留.gitignore下已校验的预置文件与$SRC/out增量缓存）
+rm -rf "$SRC/device/huawei/gaokun3/prebuilt-boot" "$SRC/device/huawei/gaokun3/adb_keys"
 for pinned_dir in vendor/gaokun3-patches device/huawei/gaokun3 vendor/huawei/gaokun3 bootable/gk3boot external/libcamera external/mesa3d; do
     if [ -d "$SRC/$pinned_dir/.git" ] || [ -f "$SRC/$pinned_dir/.git" ]; then
         git -C "$SRC/$pinned_dir" reset -q --hard HEAD 2>/dev/null || true
@@ -335,13 +337,6 @@ fi
 RESTORED_FROM_ARCHIVE=0
 restore_repo_cache || true
 
-# 命中L1热缓存时，先清除上一轮prepare-tree.sh留下的工作区补丁改动（不带-x，保留.gitignore下已校验的预置文件），
-# 避免上游更新时repo sync拒绝检出。
-if [ -d "$SRC/.repo/projects" ] && [ "$RESTORED_FROM_ARCHIVE" != "1" ]; then
-    echo "cleaning leftover working-tree patches on warm L1 cache..."
-    ( cd "$SRC" && repo forall -j"$(nproc)" -c 'git reset -q --hard HEAD && git clean -q -fd' ) 2>/dev/null || true
-fi
-
 # 探测实测最快的AOSP源（CNB实测：直连 22.32 MB/s，北外BFSU 21.22 MB/s；USTC/TUNA排队或慢）
 #    git-repo统一走GitHub官方镜像避免gerrit.googlesource.com挂起。
 echo "=== stage: repo sync ==="
@@ -427,12 +422,25 @@ for i in 1 2 3; do
         done
     ) &
     HB_PID=$!
-    if repo sync -n -c -j"${REPO_JOBS}" --force-sync --no-tags --no-clone-bundle >> "$W/repo-sync.log" 2>&1 \
-        && repo sync -l -d -j"$(nproc)" --force-sync >> "$W/repo-sync.log" 2>&1; then
-        kill "$HB_PID" 2>/dev/null || true
-        wait "$HB_PID" 2>/dev/null || true
-        sync_ok=1
-        break
+    if repo sync -n -c -j"${REPO_JOBS}" --force-sync --no-tags --no-clone-bundle >> "$W/repo-sync.log" 2>&1; then
+        # 仅对上游目标提交确有变动的仓库重置工作区，保留未变动已打补丁仓库的mtime以维持Siso增量命中
+        if [ "$i" -eq 1 ]; then
+            repo forall -j"$(nproc)" -c '
+                cur=$(git rev-parse HEAD 2>/dev/null || true)
+                if [ "$cur" != "$REPO_LREV" ]; then
+                    git reset -q --hard HEAD 2>/dev/null || true
+                    git clean -q -fd 2>/dev/null || true
+                fi
+            ' >> "$W/repo-sync.log" 2>&1 || true
+        else
+            repo forall -j"$(nproc)" -c 'git reset -q --hard HEAD && git clean -q -fd' >> "$W/repo-sync.log" 2>&1 || true
+        fi
+        if repo sync -l -d -j"$(nproc)" --force-sync >> "$W/repo-sync.log" 2>&1; then
+            kill "$HB_PID" 2>/dev/null || true
+            wait "$HB_PID" 2>/dev/null || true
+            sync_ok=1
+            break
+        fi
     fi
     kill "$HB_PID" 2>/dev/null || true
     wait "$HB_PID" 2>/dev/null || true
@@ -618,9 +626,31 @@ restore_ccache_cache() {
     rm -rf "$dl_dir"
 }
 
-# 7. 配置 ccache 并确保使用真实 $SRC/out 目录（禁止软链，避免 sbox 相对路径 ../../../../../ 跳出源码树）
+# 7. 配置 ccache 并管理真实 $SRC/out 目录（禁止软链，避免 sbox 相对路径 ../../../../../ 跳出源码树）
 echo "=== stage: build ROM ($MODE) ==="
-rm -rf "$SRC/out"
+[ -L "$SRC/out" ] && rm -f "$SRC/out"
+NEED_CLEAN_OUT=0
+if [ "$MODE" = "candidate" ] || [ "$CLEAN_OUT" = "1" ]; then
+    NEED_CLEAN_OUT=1
+elif [ -d "$SRC/out" ]; then
+    avail_kb=$(df -Pk "$SRC" 2>/dev/null | awk 'NR==2 {print $4}' || echo 0)
+    if [ "${avail_kb:-0}" -lt 83886080 ]; then
+        echo "low disk space on $SRC (${avail_kb} KiB < 80 GiB); wiping $SRC/out"
+        NEED_CLEAN_OUT=1
+    fi
+fi
+if [ "$NEED_CLEAN_OUT" = "1" ]; then
+    echo "cleaning $SRC/out (mode=$MODE clean_out=$CLEAN_OUT)"
+    rm -rf "$SRC/out"
+elif [ -d "$SRC/out" ]; then
+    echo "reusing incremental $SRC/out ($(du -sh "$SRC/out" 2>/dev/null | cut -f1 || echo '?'))"
+    # 清理旧版build.prop与多GB打包缓存，确保bacon与superimage时间戳重新对齐且不撑爆卷空间
+    rm -f "$OUT"/crDroidAndroid-*.zip "$OUT"/crDroidAndroid-*.zip.sha256sum "$OUT/gaokun3.json" "$OUT/boot.img" \
+          "$OUT/system/build.prop" "$OUT/vendor/build.prop" \
+          "$OUT/product/etc/build.prop" "$OUT/system_ext/etc/build.prop" "$OUT/odm/etc/build.prop" \
+          "$OUT/build_fingerprint.txt" "$OUT/build_thumbprint.txt"
+    rm -rf "$OUT/obj/PACKAGING/target_files_intermediates"/lineage_gaokun3-target_files-*
+fi
 mkdir -p "$SRC/out"
 CCD=""
 if [ "$NO_CCACHE" != "1" ]; then
@@ -822,5 +852,6 @@ if [ "$MODE" = "canary" ]; then
 fi
 
 echo "=== done: $MODE $TAG (build_utc=$BUILD_UTC) ==="
-# 删除编译产物目录，避免把约134G+的out/合并进/cache/crdroid CoW卷
-rm -rf "$SRC/out"
+# 保留$SRC/out供CoW增量编译复用，仅清理体积庞大的打包zip与target_files中间包以控制卷占用
+rm -f "$OUT"/crDroidAndroid-*.zip "$OUT"/crDroidAndroid-*.zip.sha256sum
+rm -rf "$OUT/obj/PACKAGING/target_files_intermediates"/lineage_gaokun3-target_files-*
