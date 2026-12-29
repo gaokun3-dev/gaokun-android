@@ -86,7 +86,12 @@ KTREE=${GK3_KTREE:-$HOME/gk3-kernel-74}
 
 BUCKET=${BUCKET:-gaokun-android}
 HOST=${HOST:-https://ota.072172.xyz}
-# ★ 默认用本仓的 scripts/r2-upload.py（第 4 步前要用它新加的 --check）。
+GK3_DIST=${GK3_DIST:-cnb}
+CNB_STAGING_REPO=${CNB_STAGING_REPO:-gzx7301/gaokun-android}
+CNB_DIST_REPO=${CNB_DIST_REPO:-gzx7301/gaokun-android-dist}
+CNB_WEB=${CNB_WEB_BASE:-https://cnb.cool}
+CNB_HELPER=${CNB_HELPER:-$REPO/scripts/cnb-release.py}
+# ★ 默认用本仓的 scripts/r2-upload.py（仅 GK3_DIST=r2 时使用；第 4 步前要用它新加的 --check）。
 #   原来默认是构建机上的 ~/r2-upload.py —— 一份不入库的拷贝，没有 --check：拿旧拷贝跑 --check 会把
 #   "--check" 当成桶名去 PUT，报错退出（不会误传，但会拦下发版）。要用别的拷贝就显式设 UPLOAD。
 UPLOAD=${UPLOAD:-$REPO/scripts/r2-upload.py}
@@ -616,7 +621,12 @@ fi
 
 VER=$(basename "$ZIP" .zip)
 echo "═══ 3. 打包安装产物 ═══"
-S=$(mktemp -d); trap 'rm -rf "$S"' EXIT
+if [ -n "${GK3_STAGE_DIR:-}" ]; then
+    S=$GK3_STAGE_DIR
+    mkdir -p "$S"
+else
+    S=$(mktemp -d); trap 'rm -rf "$S"' EXIT
+fi
 cp "$ZIP" "$OUT/gaokun3.json" "$S/"
 [ -f "$OUT/boot.img" ] && cp "$OUT/boot.img" "$S/"
 zstd -T0 -19 --long -f "$OUT/super.img" -o "$S/super.img.zst"
@@ -651,9 +661,130 @@ DOC_CT="text/plain; charset=utf-8"
 gpl_ctype() { case "$1" in *.txt) echo "text/plain; charset=utf-8" ;; *.tar.gz) echo application/gzip ;;
                            *.xml) echo application/xml ;; *) echo application/octet-stream ;; esac; }
 
-# dry-run 结束时 $S 会被删，清单打出来给人过目（发版说明要链它）
+# dry-run 结束时 $S 会被删（未设 GK3_STAGE_DIR 时），清单打出来给人过目（发版说明要链它）
 [ "$DRY" = 1 ] && { echo "── kernel-source.txt ──"; cat "$S/kernel-source.txt" 2>/dev/null || true
                     ok "--dry-run：到此为止，未上传"; exit 0; }
+
+# ═══ 默认后端：CNB 分发（GK3_DIST=cnb）═══
+if [ "$GK3_DIST" = "cnb" ]; then
+    [ -n "${CNB_TOKEN:-${CNB_API_TOKEN:-}}" ] || die "环境变量 CNB_TOKEN 未设置（凭据只从环境变量读）"
+    [ -f "$CNB_HELPER" ] || die "缺少 $CNB_HELPER"
+
+    if [ "$STAGE_ONLY" = 1 ]; then
+        STAGING_TAG="staging-${VER}-${UTC}"
+        echo "═══ 4. CNB staging：上传至私有仓 $CNB_STAGING_REPO@$STAGING_TAG（不更新清单）═══"
+        STAGE_ASSETS=()
+        for f in boot.img super.img.zst install-artifacts.sha256 gaokun3.json "$(basename "$ZIP")" \
+                 ${GPL_FILES[@]+"${GPL_FILES[@]}"}; do
+            [ -f "$S/$f" ] && STAGE_ASSETS+=("$S/$f")
+        done
+        python3 -I "$CNB_HELPER" ensure-release \
+            --repo "$CNB_STAGING_REPO" \
+            --tag "$STAGING_TAG" \
+            --name "staging $VER ($UTC)" \
+            --body "gaokun3 staging artifacts (build stamp $UTC)" \
+            --prerelease \
+            --make-latest false >/dev/null
+        python3 -I "$CNB_HELPER" upload \
+            --repo "$CNB_STAGING_REPO" \
+            --tag "$STAGING_TAG" \
+            --ttl 30 \
+            --overwrite \
+            "${STAGE_ASSETS[@]}"
+        ok "已 staging 至 CNB：$CNB_STAGING_REPO@$STAGING_TAG"
+        exit 0
+    fi
+
+    RELEASE_TAG="v${GK3_VERSION}"
+    CNB_ASSETS=("$S/$(basename "$ZIP")" "$S/install-artifacts.sha256" "$S/boot.img" "$S/super.img.zst")
+    for f in ${GPL_FILES[@]+"${GPL_FILES[@]}"}; do
+        [ -f "$S/$f" ] && CNB_ASSETS+=("$S/$f")
+    done
+
+    echo "═══ 4a. CNB 上传前核对：已有的同名载荷必须字节相同（REL-13）═══"
+    if [ "${GK3_CNB_OVERWRITE:-0}" = 1 ]; then
+        echo "⚠️ GK3_CNB_OVERWRITE=1：允许覆盖已发布的同名附件" >&2
+        CNB_UPLOAD_FLAGS=(--ttl 0 --overwrite)
+    else
+        python3 -I "$CNB_HELPER" check \
+            --repo "$CNB_DIST_REPO" \
+            --tag "$RELEASE_TAG" \
+            "${CNB_ASSETS[@]}" \
+            || die "CNB 公开分发仓 $CNB_DIST_REPO@$RELEASE_TAG 已有内容不同的同名附件 —— 确要覆盖设 GK3_CNB_OVERWRITE=1"
+        CNB_UPLOAD_FLAGS=(--ttl 0 --no-overwrite-diff)
+    fi
+    ok "CNB 同名附件核对通过"
+
+    echo "═══ 4. 上传至 CNB 公开分发仓：★产物先传，清单【最后】传 ═══"
+    python3 -I "$CNB_HELPER" ensure-release \
+        --repo "$CNB_DIST_REPO" \
+        --tag "$RELEASE_TAG" \
+        --name "$RELEASE_TAG" \
+        --body-file "$RN_EN" \
+        --make-latest true >/dev/null
+    python3 -I "$CNB_HELPER" upload \
+        --repo "$CNB_DIST_REPO" \
+        --tag "$RELEASE_TAG" \
+        "${CNB_UPLOAD_FLAGS[@]}" \
+        "${CNB_ASSETS[@]}"
+    ok "CNB Release 产物已就位：$CNB_DIST_REPO@$RELEASE_TAG"
+
+    RN_LATEST=$RN_EN
+    CNB_DOC_MAPS=("$RN_EN:relnotes/v$GK3_VERSION.md" "$INSTALL_DOC:relnotes/INSTALL.md")
+    if [ -f "$RN_ZH" ]; then
+        CNB_DOC_MAPS+=("$RN_ZH:relnotes/v$GK3_VERSION.zh-CN.md")
+        RN_LATEST=$RN_ZH
+    fi
+    CNB_DOC_MAPS+=("$RN_LATEST:relnotes/latest.md")
+    python3 -I "$CNB_HELPER" publish-git \
+        --repo "$CNB_DIST_REPO" \
+        --branch main \
+        --message "relnotes: publish $RELEASE_TAG" \
+        "${CNB_DOC_MAPS[@]}"
+    ok "发版说明已就位：$CNB_WEB/$CNB_DIST_REPO/-/git/raw/main/relnotes/latest.md"
+
+    CNB_ZIP_URL="$CNB_WEB/$CNB_DIST_REPO/-/releases/download/$RELEASE_TAG/$(basename "$ZIP")"
+    python3 - "$S/gaokun3.json" "$CNB_ZIP_URL" "${GK3_OS_SDK_LEVEL:-}" <<'PY'
+import json, sys
+path, dl_url, sdk = sys.argv[1], sys.argv[2], sys.argv[3]
+d = json.load(open(path, encoding="utf-8"))
+r = d["response"][0]
+r["download"] = dl_url
+if sdk:
+    print("  os_sdk_level %s -> %s" % (r.get("os_sdk_level"), sdk))
+    r["os_sdk_level"] = int(sdk)
+with open(path, "w", encoding="utf-8") as f:
+    json.dump(d, f, indent=2, ensure_ascii=False)
+    f.write("\n")
+print("  download -> %s" % dl_url)
+PY
+    python3 -I "$CNB_HELPER" publish-git \
+        --repo "$CNB_DIST_REPO" \
+        --branch main \
+        --message "ota: publish $RELEASE_TAG ($UTC)" \
+        "$S/gaokun3.json:ota/gaokun3.json"
+    ok "清单已发布 —— 设备端「系统更新」现在能看到 $VER"
+
+    CNB_RAW_OTA="$CNB_WEB/$CNB_DIST_REPO/-/git/raw/main/ota/gaokun3.json"
+    cat <<EOF
+
+发布完成（CNB 公开分发仓 $CNB_DIST_REPO）。本版直链：
+  $CNB_RAW_OTA
+  $CNB_ZIP_URL
+  $CNB_WEB/$CNB_DIST_REPO/-/git/raw/main/relnotes/v$GK3_VERSION.md
+EOF
+    for f in boot.img super.img.zst install-artifacts.sha256 ${GPL_FILES[@]+"${GPL_FILES[@]}"}; do
+        echo "  $CNB_WEB/$CNB_DIST_REPO/-/releases/download/$RELEASE_TAG/$f"
+    done
+    cat <<EOF
+
+校验命令（确认返回 200 且无 3xx 重定向）：
+  curl -sI $CNB_RAW_OTA | head -3
+EOF
+    exit 0
+fi
+
+[ "$GK3_DIST" = "r2" ] || die "未知的 GK3_DIST：$GK3_DIST（可选 cnb / r2）"
 
 for v in R2_ENDPOINT R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY; do
     [ -n "${!v:-}" ] || die "环境变量 $v 未设置（凭据只从环境变量读）"

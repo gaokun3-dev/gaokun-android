@@ -1,0 +1,188 @@
+# 零重建晋升发布：在 GitHub 触发 CNB 将已验收的私有候选 Release 发布至 CNB 公开分发仓。
+# 调用 CNB OpenAPI /-/build/start 触发 api_trigger_publish（执行 .cnb/scripts/publish.sh）。
+name: CNB Publish
+
+run-name: CNB Publish v${{ inputs.version }} (${{ inputs.staging_tag }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      staging_tag:
+        description: Candidate release tag in the CNB build repo (e.g. candidate-v1.1.0-1797878839)
+        required: true
+      version:
+        description: Release version number without leading v (e.g. 1.1.0)
+        required: true
+      branch:
+        description: Branch holding docs/relnotes/v<version>.md and docs/INSTALL*.md
+        required: true
+        default: main
+      os_sdk_level:
+        description: Optional override for os_sdk_level in gaokun3.json
+        required: false
+        default: ''
+      overwrite:
+        description: Allow overwriting existing assets with different hashes (REL-13)
+        required: false
+        type: boolean
+        default: false
+      wait_for_cnb:
+        description: Poll CNB publish status until completion
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cnb-publish-${{ inputs.version }}
+  cancel-in-progress: false
+
+env:
+  CNB_BUILD_REPO: ${{ vars.CNB_BUILD_REPO || 'gzx7301/gaokun-android' }}
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 130
+    steps:
+      - name: Validate inputs and resolve branch SHA
+        id: meta
+        env:
+          IN_BRANCH: ${{ inputs.branch }}
+          IN_TAG: ${{ inputs.staging_tag }}
+          IN_VERSION: ${{ inputs.version }}
+          IN_SDK: ${{ inputs.os_sdk_level }}
+        run: |
+          set -euo pipefail
+          [[ "$IN_BRANCH" =~ ^[A-Za-z0-9._/-]+$ && "$IN_BRANCH" != *".."* ]] || { echo "::error::invalid branch: $IN_BRANCH"; exit 1; }
+          [[ "$IN_TAG" =~ ^[A-Za-z0-9._+-]+$ ]] || { echo "::error::invalid staging_tag: $IN_TAG"; exit 1; }
+          [[ "$IN_VERSION" =~ ^[A-Za-z0-9._+-]+$ ]] || { echo "::error::invalid version: $IN_VERSION"; exit 1; }
+          if [[ -n "$IN_SDK" && ! "$IN_SDK" =~ ^[0-9]+$ ]]; then
+            echo "::error::os_sdk_level must be digits: $IN_SDK"
+            exit 1
+          fi
+          SHA=$(git ls-remote --heads "https://github.com/${{ github.repository }}.git" "refs/heads/${IN_BRANCH}" \
+                | awk -v r="refs/heads/${IN_BRANCH}" '$2 == r { print $1 }')
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::branch not found: $IN_BRANCH"; exit 1; }
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "sync_branch=gh-sync/${IN_BRANCH}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout docs branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.meta.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Sync branch to CNB build repo
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          SYNC_BRANCH: ${{ steps.meta.outputs.sync_branch }}
+        run: |
+          set -euo pipefail
+          [[ -n "$CNB_TOKEN" ]] || { echo "::error::Secret CNB_TOKEN is not configured"; exit 1; }
+          PUSH_OUT=$(GIT_TERMINAL_PROMPT=0 git push --force \
+            "https://cnb:${CNB_TOKEN}@cnb.cool/${CNB_BUILD_REPO}.git" \
+            "HEAD:refs/heads/${SYNC_BRANCH}" 2>&1) || {
+              echo "::error::Failed to push to CNB ${CNB_BUILD_REPO}@${SYNC_BRANCH}"
+              echo "$PUSH_OUT" | sed "s/${CNB_TOKEN}/***/g"
+              exit 1
+            }
+          echo "$PUSH_OUT" | sed "s/${CNB_TOKEN}/***/g"
+
+      - name: Trigger CNB publish
+        id: cnb
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          IN_TAG: ${{ inputs.staging_tag }}
+          IN_VERSION: ${{ inputs.version }}
+          IN_SDK: ${{ inputs.os_sdk_level }}
+          IN_OVERWRITE: ${{ inputs.overwrite }}
+          SRC_SHA: ${{ steps.meta.outputs.sha }}
+          SYNC_BRANCH: ${{ steps.meta.outputs.sync_branch }}
+        run: |
+          set -euo pipefail
+          OW_FLAG=$([[ "$IN_OVERWRITE" == "true" ]] && echo 1 || echo 0)
+          BODY=$(python3 - "$SYNC_BRANCH" "$SRC_SHA" "$IN_TAG" "$IN_VERSION" "$IN_SDK" "$OW_FLAG" <<'PY'
+          import json, sys
+          sync_branch, sha, stag, ver, sdk, ow = sys.argv[1:]
+          env = {
+              "GK3_STAGING_TAG": stag,
+              "GK3_VERSION": ver,
+              "GK3_CNB_OVERWRITE": ow,
+          }
+          if sdk:
+              env["GK3_OS_SDK_LEVEL"] = sdk
+          payload = {
+              "branch": sync_branch,
+              "sha": sha,
+              "event": "api_trigger_publish",
+              "title": f"[publish] v{ver} from {stag}",
+              "env": env,
+          }
+          print(json.dumps(payload))
+          PY
+          )
+          RESP=$(curl -sS -w "\n%{http_code}" -X POST \
+            "https://api.cnb.cool/${CNB_BUILD_REPO}/-/build/start" \
+            -H "Authorization: Bearer ${CNB_TOKEN}" \
+            -H "Accept: application/vnd.cnb.api+json" \
+            -H "Content-Type: application/json" \
+            -d "$BODY")
+          CODE=$(echo "$RESP" | tail -n 1)
+          JSON=$(echo "$RESP" | sed '$d')
+          if [[ "$CODE" -lt 200 || "$CODE" -ge 300 ]]; then
+            echo "::error::CNB publish trigger failed (HTTP ${CODE}): $(echo "$JSON" | sed "s/${CNB_TOKEN}/***/g")"
+            exit 1
+          fi
+          read -r SN URL < <(python3 -c 'import json,sys; d=json.loads(sys.stdin.read()); print(d.get("sn",""), d.get("buildLogUrl",""))' <<< "$JSON")
+          [[ -n "$SN" ]] || { echo "::error::CNB response missing sn: $JSON"; exit 1; }
+          echo "sn=$SN" >> "$GITHUB_OUTPUT"
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          {
+            echo "### CNB Publish Triggered"
+            echo ""
+            echo "- Repo: \`${CNB_BUILD_REPO}\`"
+            echo "- Staging tag: \`${IN_TAG}\`"
+            echo "- Target version: \`v${IN_VERSION}\`"
+            echo "- SN: \`${SN}\`"
+            [[ -n "$URL" ]] && echo "- Build log: ${URL}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Wait for CNB publish completion
+        if: inputs.wait_for_cnb
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          SN: ${{ steps.cnb.outputs.sn }}
+        run: |
+          set -euo pipefail
+          while true; do
+            RESP=$(curl -sS -w "\n%{http_code}" -X GET \
+              "https://api.cnb.cool/${CNB_BUILD_REPO}/-/build/status/${SN}" \
+              -H "Authorization: Bearer ${CNB_TOKEN}" \
+              -H "Accept: application/vnd.cnb.api+json")
+            CODE=$(echo "$RESP" | tail -n 1)
+            JSON=$(echo "$RESP" | sed '$d')
+            if [[ "$CODE" -lt 200 || "$CODE" -ge 300 ]]; then
+              echo "::warning::Status poll HTTP ${CODE}, retrying in 30s"
+              sleep 30
+              continue
+            fi
+            STATUS=$(python3 -c 'import json,sys; print(json.loads(sys.stdin.read()).get("status",""))' <<< "$JSON")
+            echo "$(date -u +%FT%TZ) SN=${SN} status=${STATUS}"
+            case "$STATUS" in
+              success)
+                echo "CNB publish succeeded."
+                exit 0
+                ;;
+              pending|running|preparing|queued|"")
+                sleep 30
+                ;;
+              *)
+                echo "::error::CNB publish ended with status=${STATUS}"
+                exit 1
+                ;;
+            esac
+          done
