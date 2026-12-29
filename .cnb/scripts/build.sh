@@ -379,13 +379,42 @@ repo init --depth=1 --repo-url="$REPO_URL" --no-repo-verify -u https://github.co
 mkdir -p .repo/local_manifests
 cp "$REPO/manifests/local_manifest_gaokun3.xml" .repo/local_manifests/
 
-if [ "$RESTORED_FROM_ARCHIVE" = "1" ]; then
-    echo "local checkout from restored .repo (-j$(nproc))..."
-    repo sync -l -j"$(nproc)" --force-sync >> "$W/repo-sync.log" 2>&1 || true
-fi
+# 在浅克隆缓存上预拉取local_manifest中新钉住的GitHub 40位SHA，避免--depth=1/旧缓存遗漏目标提交
+python3 -I - "$REPO/manifests/local_manifest_gaokun3.xml" "$SRC" <<'PY'
+import os, re, subprocess, sys, xml.etree.ElementTree as ET
+manifest, src = sys.argv[1], sys.argv[2]
+root = ET.parse(manifest).getroot()
+for proj in root.findall("project"):
+    rev = proj.attrib.get("revision", "")
+    remote = proj.attrib.get("remote", "")
+    path = proj.attrib.get("path", "")
+    name = proj.attrib.get("name", "")
+    if remote != "github" or not path or not name or not re.fullmatch(r"[0-9a-f]{40}", rev):
+        continue
+    git_dir = os.path.join(src, ".repo", "projects", f"{path}.git")
+    if not os.path.isdir(git_dir):
+        continue
+    has_obj = subprocess.run(
+        ["git", "--git-dir", git_dir, "cat-file", "-e", f"{rev}^{{commit}}"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    ).returncode == 0
+    if has_obj:
+        continue
+    url = f"https://github.com/{name}.git"
+    print(f"pre-fetching updated pinned SHA for {path} ({rev[:12]})...", flush=True)
+    rc = subprocess.run(
+        ["git", "--git-dir", git_dir, "fetch", "--depth=1", url, rev],
+        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+    ).returncode
+    if rc != 0:
+        subprocess.check_call(
+            ["git", "--git-dir", git_dir, "fetch", url, rev],
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+        )
+PY
 
 REPO_JOBS=${GK3_REPO_JOBS:-12}
-echo "starting repo sync -j${REPO_JOBS} (heartbeat every 60s)"
+echo "starting repo sync -n -j${REPO_JOBS} + local checkout -l -d -j$(nproc) (heartbeat every 60s)"
 sync_ok=0
 for i in 1 2 3; do
     (
@@ -398,7 +427,8 @@ for i in 1 2 3; do
         done
     ) &
     HB_PID=$!
-    if repo sync -c -j"${REPO_JOBS}" --force-sync --no-tags --no-clone-bundle --optimized-fetch >> "$W/repo-sync.log" 2>&1; then
+    if repo sync -n -c -j"${REPO_JOBS}" --force-sync --no-tags --no-clone-bundle >> "$W/repo-sync.log" 2>&1 \
+        && repo sync -l -d -j"$(nproc)" --force-sync >> "$W/repo-sync.log" 2>&1; then
         kill "$HB_PID" 2>/dev/null || true
         wait "$HB_PID" 2>/dev/null || true
         sync_ok=1
@@ -407,10 +437,17 @@ for i in 1 2 3; do
     kill "$HB_PID" 2>/dev/null || true
     wait "$HB_PID" 2>/dev/null || true
     echo "repo sync attempt $i failed:"
-    tail -n 25 "$W/repo-sync.log"
+    tail -n 40 "$W/repo-sync.log"
     sleep 30
 done
 [ "$sync_ok" = 1 ] || die "repo sync 连续失败3次"
+if [ ! -f "$SRC/vendor/gaokun3-patches/scripts/prepare-tree.sh" ]; then
+    echo "=== repo-sync.log (tail 80) ==="
+    tail -n 80 "$W/repo-sync.log" || true
+    echo "=== ls $SRC/vendor ==="
+    ls -la "$SRC/vendor" || true
+    die "repo sync完成后仍缺失 vendor/gaokun3-patches/scripts/prepare-tree.sh"
+fi
 repo manifest -r -o "$W/crdroid-manifest.xml"
 echo "repo sync done; .repo size: $(du -sh .repo 2>/dev/null | cut -f1 || echo '?'); src size: $(du -sh . 2>/dev/null | cut -f1 || echo '?')"
 
