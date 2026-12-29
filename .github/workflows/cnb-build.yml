@@ -42,6 +42,11 @@ on:
         required: false
         type: boolean
         default: false
+      clean_out:
+        description: Force clean out/ directory instead of incremental CoW build
+        required: false
+        type: boolean
+        default: false
       wait_for_cnb:
         description: Poll CNB build status until completion (always enabled for canary)
         required: false
@@ -76,6 +81,7 @@ jobs:
           IN_VERSION: ${{ inputs.version }}
           IN_DEV: ${{ inputs.dev_build }}
           IN_NO_CCACHE: ${{ inputs.no_ccache }}
+          IN_CLEAN_OUT: ${{ inputs.clean_out }}
           IN_WAIT: ${{ inputs.wait_for_cnb }}
         run: |
           set -euo pipefail
@@ -85,6 +91,7 @@ jobs:
             VERSION=""
             DEV_BUILD="false"
             NO_CCACHE="false"
+            CLEAN_OUT="false"
             WAIT_CNB="true"
             SHA="$PUSH_SHA"
           else
@@ -93,6 +100,7 @@ jobs:
             VERSION="$IN_VERSION"
             DEV_BUILD="$IN_DEV"
             NO_CCACHE="$IN_NO_CCACHE"
+            CLEAN_OUT="$IN_CLEAN_OUT"
             WAIT_CNB="$IN_WAIT"
             SHA=""
           fi
@@ -141,12 +149,13 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "dev_build=$DEV_BUILD" >> "$GITHUB_OUTPUT"
           echo "no_ccache=$NO_CCACHE" >> "$GITHUB_OUTPUT"
+          echo "clean_out=$CLEAN_OUT" >> "$GITHUB_OUTPUT"
           echo "wait_for_cnb=$WAIT_CNB" >> "$GITHUB_OUTPUT"
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           echo "event=$EVENT" >> "$GITHUB_OUTPUT"
           echo "sync_branch=$SYNC_BRANCH" >> "$GITHUB_OUTPUT"
           echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
-          echo "Resolved ${BRANCH} -> ${SHA} (mode=${MODE}, event=${EVENT}, sync_branch=${SYNC_BRANCH}, release_tag=${RELEASE_TAG:-<auto>}, wait=${WAIT_CNB})"
+          echo "Resolved ${BRANCH} -> ${SHA} (mode=${MODE}, event=${EVENT}, sync_branch=${SYNC_BRANCH}, release_tag=${RELEASE_TAG:-<auto>}, clean_out=${CLEAN_OUT}, wait=${WAIT_CNB})"
 
       - name: Checkout source commit
         uses: actions/checkout@v4
@@ -180,6 +189,7 @@ jobs:
           IN_VERSION: ${{ steps.meta.outputs.version }}
           IN_DEV: ${{ steps.meta.outputs.dev_build }}
           IN_NO_CCACHE: ${{ steps.meta.outputs.no_ccache }}
+          IN_CLEAN_OUT: ${{ steps.meta.outputs.clean_out }}
           SRC_SHA: ${{ steps.meta.outputs.sha }}
           CNB_EVENT: ${{ steps.meta.outputs.event }}
           SYNC_BRANCH: ${{ steps.meta.outputs.sync_branch }}
@@ -188,15 +198,17 @@ jobs:
           set -euo pipefail
           DEV_FLAG=$([[ "$IN_DEV" == "true" ]] && echo 1 || echo 0)
           NOCC_FLAG=$([[ "$IN_NO_CCACHE" == "true" ]] && echo 1 || echo 0)
-          BODY=$(python3 - "$SYNC_BRANCH" "$SRC_SHA" "$CNB_EVENT" "$IN_MODE" "$IN_BRANCH" "$IN_VERSION" "$DEV_FLAG" "$NOCC_FLAG" "$RELEASE_TAG" "$CANARY_KEEP" <<'PY'
+          CLEAN_OUT_FLAG=$([[ "$IN_CLEAN_OUT" == "true" ]] && echo 1 || echo 0)
+          BODY=$(python3 - "$SYNC_BRANCH" "$SRC_SHA" "$CNB_EVENT" "$IN_MODE" "$IN_BRANCH" "$IN_VERSION" "$DEV_FLAG" "$NOCC_FLAG" "$CLEAN_OUT_FLAG" "$RELEASE_TAG" "$CANARY_KEEP" <<'PY'
           import json, sys
-          sync_branch, sha, event, mode, branch, version, dev_flag, nocc_flag, release_tag, canary_keep = sys.argv[1:]
+          sync_branch, sha, event, mode, branch, version, dev_flag, nocc_flag, clean_out_flag, release_tag, canary_keep = sys.argv[1:]
           env = {
               "GK3_BUILD_MODE": mode,
               "GK3_SRC_BRANCH": branch,
               "GK3_SRC_SHA": sha,
               "GK3_DEV_BUILD": dev_flag,
               "GK3_NO_CCACHE": nocc_flag,
+              "GK3_CLEAN_OUT": clean_out_flag,
           }
           if version:
               env["GK3_VERSION"] = version
