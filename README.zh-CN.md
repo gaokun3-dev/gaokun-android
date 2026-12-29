@@ -84,6 +84,16 @@
 
 **更新**：在“设置 → 系统 → 系统更新”界面进行OTA更新，OTA更新包会从上述镜像站下载。网络不畅时也可通过其他途径下载OTA包，在此界面使用“安装本地更新”功能安装放置在平板内部存储空间中的OTA包。
 
+### Canary测试版
+
+每次`dev`分支有新提交时由CI自动编译，省去了发版前的全套真机验收——新驱动和新特性你能抢先用上，当然，新Bug也有机会第一个遇到。
+
+- **获取地址**（标签为`canary-*`的Pre-release，滚动保留最新10个版本）：
+  - [GitHub Releases](https://github.com/gaokun3-dev/gaokun-android/releases)
+  - [CNB公开分发仓](https://cnb.cool/gzx7301/gaokun-android-dist/-/releases)（中国大陆直连，CNB侧保留30天）
+- **包含文件与使用方式**：仅提供OTA更新包（`.zip`）、`boot.img`、构建信息与`SHA256SUMS`，不含安装器和全新安装镜像。适用于已刷入正式版的设备，在“设置 → 系统 → 系统更新 → 安装本地更新”中手动升级，详见[`docs/INSTALL.zh-CN.md`](docs/INSTALL.zh-CN.md#canary测试版)。
+- **注意事项**：Canary版本不会通过系统更新器推送（主力机可以放心），但刷上去之后没法直接降级，动手前记得备份数据。要是真翻车了，欢迎带着构建标签、提交号和日志来[Issues](https://github.com/vahiru/gaokun-android/issues/new/choose)反馈。
+
 ## 已知限制
 
 下表列出使用中需要留意的限制。完整说明见[`docs/known-limitations.zh-CN.md`](docs/known-limitations.zh-CN.md)。

@@ -5,14 +5,17 @@
 #   kernel-only   仅编译Linux 7.4内核与DTB，上传至私有仓Release，并做跨仓只读探测
 #   warmup-repo   低核数预热/刷新 /cache/crdroid CoW缓存卷（仅执行 repo init/sync）
 #   test          并行编译内核 + 同步crDroid 17.0 + 编译ROM，上传测试产物至私有仓Release
+#   canary        并行编译内核 + 同步crDroid 17.0 + 编译非开发ROM，上传OTA/boot.img至公开分发仓Pre-release（滚动保留10个）
 #   candidate     并行编译内核 + 同步crDroid 17.0 + 编译发布构建，经release.sh断言后上传候选Release
 #
 # 常用环境变量：
-#   GK3_BUILD_MODE   kernel-only | warmup-repo | test | candidate（默认 test）
+#   GK3_BUILD_MODE   kernel-only | warmup-repo | test | canary | candidate（默认 test）
 #   GK3_SRC_BRANCH   来源分支名（仅用于展示与Release说明）
 #   GK3_SRC_SHA      来源提交SHA（默认当前HEAD）
 #   GK3_VERSION      项目版本号（candidate模式必填）
 #   GK3_DEV_BUILD    1=开发构建（仅test模式允许）
+#   GK3_RELEASE_TAG  可选统一Release标签（供GitHub Actions对齐CNB与GitHub两侧tag）
+#   GK3_CANARY_KEEP  Canary公开Release滚动保留数量（默认 10）
 #   GK3_NO_CCACHE    1=禁用ccache
 #   GK3_BUILD_JOBS         编译并发度（默认64核封顶48，其余取nproc）
 #   GK3_REPO_CACHE_TAG     L2跨节点.repo快照Release标签（默认 cache-crdroid-17.0）
@@ -34,6 +37,8 @@ SRC_SHA=${GK3_SRC_SHA:-$(git -C "$REPO" rev-parse HEAD)}
 SHORT_SHA=${SRC_SHA:0:8}
 GK3_VER=${GK3_VERSION:-}
 DEV_BUILD=${GK3_DEV_BUILD:-0}
+RELEASE_TAG=${GK3_RELEASE_TAG:-}
+CANARY_KEEP=${GK3_CANARY_KEEP:-10}
 NO_CCACHE=${GK3_NO_CCACHE:-0}
 REPO_CACHE_TAG=${GK3_REPO_CACHE_TAG:-cache-crdroid-17.0}
 PACK_ONLY=${GK3_PACK_ONLY:-0}
@@ -88,13 +93,17 @@ done
 echo "========================================="
 
 case "$MODE" in
-    kernel-only|warmup-repo|test|candidate) ;;
-    *) die "未知的 GK3_BUILD_MODE：$MODE（可选 kernel-only / warmup-repo / test / candidate）" ;;
+    kernel-only|warmup-repo|test|canary|candidate) ;;
+    *) die "未知的 GK3_BUILD_MODE：$MODE（可选 kernel-only / warmup-repo / test / canary / candidate）" ;;
 esac
 
 if [ "$MODE" = "candidate" ]; then
     [ -n "$GK3_VER" ] || die "candidate模式必须设置 GK3_VERSION"
     [ "$DEV_BUILD" != "1" ] || die "candidate模式不允许 GK3_DEV_BUILD=1"
+fi
+
+if [ "$MODE" = "canary" ]; then
+    [ "$DEV_BUILD" != "1" ] || die "canary模式不允许 GK3_DEV_BUILD=1"
 fi
 
 [ -n "${CNB_TOKEN:-}" ] || die "未检测到环境变量 CNB_TOKEN"
@@ -325,6 +334,13 @@ fi
 # 4. 优先尝试L1/L2源码缓存，随后执行（增量）repo sync
 RESTORED_FROM_ARCHIVE=0
 restore_repo_cache || true
+
+# 命中L1热缓存时，先清除上一轮prepare-tree.sh留下的工作区补丁改动（不带-x，保留.gitignore下已校验的预置文件），
+# 避免上游更新时repo sync拒绝检出。
+if [ -d "$SRC/.repo/projects" ] && [ "$RESTORED_FROM_ARCHIVE" != "1" ]; then
+    echo "cleaning leftover working-tree patches on warm L1 cache..."
+    ( cd "$SRC" && repo forall -j"$(nproc)" -c 'git reset -q --hard HEAD && git clean -q -fd' ) 2>/dev/null || true
+fi
 
 # 探测实测最快的AOSP源（CNB实测：直连 22.32 MB/s，北外BFSU 21.22 MB/s；USTC/TUNA排队或慢）
 #    git-repo统一走GitHub官方镜像避免gerrit.googlesource.com挂起。
@@ -688,7 +704,35 @@ CNB candidate release for \`gaokun3\` (awaiting hardware acceptance).
 Before publishing via \`cnb-publish.yml\`, upload the passing A-tier report from \`scripts/accept.sh --stamp ${BUILD_UTC}\` to this release as \`accept-report.txt\`.
 EOF
     UPLOAD_DIR=$STAGE_DIR
+    UPLOAD_REPO=$TARGET_REPO
+    UPLOAD_TARGET=$SRC_SHA
     RELEASE_TITLE="candidate v${GK3_VER} (${BUILD_UTC})"
+elif [ "$MODE" = "canary" ]; then
+    cp "$ZIP" "$OUT/boot.img" "$OUT/gaokun3.json" "$ART/"
+    cp "$OUT/system/build.prop" "$ART/system-build.prop"
+    cp "$OUT/vendor/build.prop" "$ART/vendor-build.prop"
+    cp "$W/crdroid-manifest.xml" "$ART/crdroid-manifest.xml"
+    cp "$LOG" "$ART/build.log"
+    ( cd "$ART" && sha256sum -- * > SHA256SUMS )
+
+    TAG=${RELEASE_TAG:-canary-${STAMP}-${SHORT_SHA}}
+    TTL=30
+    UPLOAD_REPO=$DIST_REPO
+    UPLOAD_TARGET=main
+    cat > "$W/release-body.md" <<EOF
+Canary build for \`gaokun3\` — built automatically by CI on every push to \`${SRC_BRANCH}\`, giving you the latest drivers, features, and fixes right away (along with whatever fresh bugs came along for the ride).
+
+- Build stamp (\`ro.build.date.utc\`): \`${BUILD_UTC}\`
+- Security patch: \`${SPL:-unknown}\`
+- Source branch: \`${SRC_BRANCH}\`
+- Source commit: \`${SRC_SHA}\`
+- Contents: OTA package (\`.zip\`), \`boot.img\`, build metadata and \`SHA256SUMS\` (no installer or \`super.img.zst\`)
+- Retention: rolling latest \`${CANARY_KEEP}\` releases (30 days on CNB)
+
+This build has **not** gone through the full pre-release hardware checklist and is **not** pushed via the system updater. For existing installations, download the \`.zip\`, verify it against \`SHA256SUMS\`, and flash via *Settings → System → System update → Install local update*. Back up important data first — rolling back requires reinstalling with the Live installer.
+EOF
+    UPLOAD_DIR=$ART
+    RELEASE_TITLE="Canary ${TAG}"
 else
     cp "$ZIP" "$OUT/boot.img" "$OUT/gaokun3.json" "$ART/"
     cp "$OUT/system/build.prop" "$ART/system-build.prop"
@@ -697,8 +741,10 @@ else
     cp "$LOG" "$ART/build.log"
     ( cd "$ART" && sha256sum -- * > SHA256SUMS )
 
-    TAG="test-${STAMP}-${SHORT_SHA}"
+    TAG=${RELEASE_TAG:-test-${STAMP}-${SHORT_SHA}}
     TTL=30
+    UPLOAD_REPO=$TARGET_REPO
+    UPLOAD_TARGET=$SRC_SHA
     cat > "$W/release-body.md" <<EOF
 CNB test build for \`gaokun3\`.
 
@@ -713,22 +759,30 @@ EOF
     RELEASE_TITLE="${SHORT_SHA}@${SRC_BRANCH}"
 fi
 
-echo "=== stage: upload release ($TARGET_REPO@$TAG) ==="
+echo "=== stage: upload release ($UPLOAD_REPO@$TAG) ==="
 python3 -I "$REPO/scripts/cnb-release.py" ensure-release \
-    --repo "$TARGET_REPO" \
+    --repo "$UPLOAD_REPO" \
     --tag "$TAG" \
-    --target "$SRC_SHA" \
+    --target "$UPLOAD_TARGET" \
     --name "$RELEASE_TITLE" \
     --body-file "$W/release-body.md" \
     --prerelease \
     --make-latest false >/dev/null
 
 python3 -I "$REPO/scripts/cnb-release.py" upload \
-    --repo "$TARGET_REPO" \
+    --repo "$UPLOAD_REPO" \
     --tag "$TAG" \
     --ttl "$TTL" \
     --overwrite \
     "$UPLOAD_DIR"/*
+
+if [ "$MODE" = "canary" ]; then
+    python3 -I "$REPO/scripts/cnb-release.py" prune \
+        --repo "$DIST_REPO" \
+        --prefix "canary-" \
+        --keep "$CANARY_KEEP" \
+        --go || echo "警告：清理旧Canary Release失败，不影响本次发布"
+fi
 
 echo "=== done: $MODE $TAG (build_utc=$BUILD_UTC) ==="
 # 删除编译产物目录，避免把约134G+的out/合并进/cache/crdroid CoW卷
