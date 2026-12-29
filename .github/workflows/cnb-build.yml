@@ -1,12 +1,12 @@
 # 在 GitHub 触发 CNB 云原生构建（crDroid 17.0 ROM 与 Linux 7.4 内核）。
 # 触发方式：
-#   1. 推送到 dev 分支时自动同步至 CNB refs/heads/dev 并触发一轮 test 构建（不阻塞等待）。
-#   2. 在 Actions 页面手动触发（workflow_dispatch），可选任意分支、mode 与选项。
-# 所需配置：仓库 Secret CNB_TOKEN（需 repo-code:rw、repo-cnb-trigger:rw、repo-cnb-detail:r）；
-# 可选仓库变量 CNB_BUILD_REPO（默认 gzx7301/gaokun-android）。
+#   1. 推送到 dev 分支时自动同步至 CNB refs/heads/dev 并触发 canary 构建，完成后自动发布至 CNB 公开分发仓与 GitHub Pre-release（均滚动保留最新 10 个）。
+#   2. 在 Actions 页面手动触发（workflow_dispatch），可选任意分支、mode（canary/test/candidate/kernel-only）与选项。
+# 所需配置：仓库 Secret CNB_TOKEN（需 repo-code:rw、repo-cnb-trigger:rw、repo-cnb-detail:r、repo-release:rw）；
+# 可选仓库变量 CNB_BUILD_REPO（默认 gzx7301/gaokun-android）、CNB_DIST_REPO（默认 gzx7301/gaokun-android-dist）。
 name: CNB Build
 
-run-name: CNB Build (${{ github.event_name == 'push' && 'test' || inputs.mode }}) ${{ github.event_name == 'push' && github.ref_name || inputs.branch }}
+run-name: CNB Build (${{ github.event_name == 'push' && 'canary' || inputs.mode }}) ${{ github.event_name == 'push' && github.ref_name || inputs.branch }}
 
 on:
   push:
@@ -23,10 +23,11 @@ on:
         required: true
         type: choice
         options:
+          - canary
           - test
           - candidate
           - kernel-only
-        default: test
+        default: canary
       version:
         description: GK3_VERSION (required for candidate mode, e.g. 1.1.0)
         required: false
@@ -42,20 +43,22 @@ on:
         type: boolean
         default: false
       wait_for_cnb:
-        description: Poll CNB build status until completion
+        description: Poll CNB build status until completion (always enabled for canary)
         required: false
         type: boolean
         default: false
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
-  group: cnb-build-${{ github.event_name == 'push' && github.ref_name || inputs.branch }}-${{ github.event_name == 'push' && 'test' || inputs.mode }}
+  group: cnb-build-${{ github.event_name == 'push' && github.ref_name || inputs.branch }}-${{ github.event_name == 'push' && 'canary' || inputs.mode }}
   cancel-in-progress: false
 
 env:
   CNB_BUILD_REPO: ${{ vars.CNB_BUILD_REPO || 'gzx7301/gaokun-android' }}
+  CNB_DIST_REPO: ${{ vars.CNB_DIST_REPO || 'gzx7301/gaokun-android-dist' }}
+  CANARY_KEEP: '10'
 
 jobs:
   trigger:
@@ -73,14 +76,16 @@ jobs:
           IN_VERSION: ${{ inputs.version }}
           IN_DEV: ${{ inputs.dev_build }}
           IN_NO_CCACHE: ${{ inputs.no_ccache }}
+          IN_WAIT: ${{ inputs.wait_for_cnb }}
         run: |
           set -euo pipefail
           if [[ "$EVENT_NAME" == "push" ]]; then
             BRANCH="$PUSH_REF"
-            MODE="test"
+            MODE="canary"
             VERSION=""
             DEV_BUILD="false"
             NO_CCACHE="false"
+            WAIT_CNB="true"
             SHA="$PUSH_SHA"
           else
             BRANCH="$IN_BRANCH"
@@ -88,6 +93,7 @@ jobs:
             VERSION="$IN_VERSION"
             DEV_BUILD="$IN_DEV"
             NO_CCACHE="$IN_NO_CCACHE"
+            WAIT_CNB="$IN_WAIT"
             SHA=""
           fi
 
@@ -100,6 +106,9 @@ jobs:
             [[ -n "$VERSION" ]] || { echo "::error::version is required when mode=candidate"; exit 1; }
             [[ "$VERSION" =~ ^[A-Za-z0-9._+-]+$ ]] || { echo "::error::invalid version: $VERSION"; exit 1; }
             [[ "$DEV_BUILD" != "true" ]] || { echo "::error::dev_build cannot be true when mode=candidate"; exit 1; }
+          elif [[ "$MODE" == "canary" ]]; then
+            [[ "$DEV_BUILD" != "true" ]] || { echo "::error::dev_build cannot be true when mode=canary"; exit 1; }
+            WAIT_CNB="true"
           elif [[ -n "$VERSION" ]]; then
             [[ "$VERSION" =~ ^[A-Za-z0-9._+-]+$ ]] || { echo "::error::invalid version: $VERSION"; exit 1; }
           fi
@@ -122,15 +131,22 @@ jobs:
             SYNC_BRANCH="gh-sync/${BRANCH}"
           fi
 
+          RELEASE_TAG=""
+          if [[ "$MODE" == "canary" ]]; then
+            RELEASE_TAG="canary-$(date -u +%Y%m%d-%H%M)-${SHA:0:8}"
+          fi
+
           echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
           echo "mode=$MODE" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "dev_build=$DEV_BUILD" >> "$GITHUB_OUTPUT"
           echo "no_ccache=$NO_CCACHE" >> "$GITHUB_OUTPUT"
+          echo "wait_for_cnb=$WAIT_CNB" >> "$GITHUB_OUTPUT"
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           echo "event=$EVENT" >> "$GITHUB_OUTPUT"
           echo "sync_branch=$SYNC_BRANCH" >> "$GITHUB_OUTPUT"
-          echo "Resolved ${BRANCH} -> ${SHA} (mode=${MODE}, event=${EVENT}, sync_branch=${SYNC_BRANCH})"
+          echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "Resolved ${BRANCH} -> ${SHA} (mode=${MODE}, event=${EVENT}, sync_branch=${SYNC_BRANCH}, release_tag=${RELEASE_TAG:-<auto>}, wait=${WAIT_CNB})"
 
       - name: Checkout source commit
         uses: actions/checkout@v4
@@ -167,13 +183,14 @@ jobs:
           SRC_SHA: ${{ steps.meta.outputs.sha }}
           CNB_EVENT: ${{ steps.meta.outputs.event }}
           SYNC_BRANCH: ${{ steps.meta.outputs.sync_branch }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
         run: |
           set -euo pipefail
           DEV_FLAG=$([[ "$IN_DEV" == "true" ]] && echo 1 || echo 0)
           NOCC_FLAG=$([[ "$IN_NO_CCACHE" == "true" ]] && echo 1 || echo 0)
-          BODY=$(python3 - "$SYNC_BRANCH" "$SRC_SHA" "$CNB_EVENT" "$IN_MODE" "$IN_BRANCH" "$IN_VERSION" "$DEV_FLAG" "$NOCC_FLAG" <<'PY'
+          BODY=$(python3 - "$SYNC_BRANCH" "$SRC_SHA" "$CNB_EVENT" "$IN_MODE" "$IN_BRANCH" "$IN_VERSION" "$DEV_FLAG" "$NOCC_FLAG" "$RELEASE_TAG" "$CANARY_KEEP" <<'PY'
           import json, sys
-          sync_branch, sha, event, mode, branch, version, dev_flag, nocc_flag = sys.argv[1:]
+          sync_branch, sha, event, mode, branch, version, dev_flag, nocc_flag, release_tag, canary_keep = sys.argv[1:]
           env = {
               "GK3_BUILD_MODE": mode,
               "GK3_SRC_BRANCH": branch,
@@ -183,6 +200,9 @@ jobs:
           }
           if version:
               env["GK3_VERSION"] = version
+          if release_tag:
+              env["GK3_RELEASE_TAG"] = release_tag
+              env["GK3_CANARY_KEEP"] = canary_keep
           payload = {
               "branch": sync_branch,
               "sha": sha,
@@ -222,7 +242,7 @@ jobs:
           echo "Triggered CNB build SN=$SN URL=$URL"
 
       - name: Wait for CNB build completion
-        if: github.event_name == 'workflow_dispatch' && inputs.wait_for_cnb
+        if: steps.meta.outputs.wait_for_cnb == 'true'
         env:
           CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
           SN: ${{ steps.cnb.outputs.sn }}
@@ -236,8 +256,8 @@ jobs:
             CODE=$(echo "$RESP" | tail -n 1)
             JSON=$(echo "$RESP" | sed '$d')
             if [[ "$CODE" -lt 200 || "$CODE" -ge 300 ]]; then
-              echo "::warning::Status poll HTTP ${CODE}, retrying in 30s"
-              sleep 30
+              echo "::warning::Status poll HTTP ${CODE}, retrying in 60s"
+              sleep 60
               continue
             fi
             STATUS=$(python3 -c 'import json,sys; print(json.loads(sys.stdin.read()).get("status",""))' <<< "$JSON")
@@ -248,7 +268,7 @@ jobs:
                 exit 0
                 ;;
               pending|running|preparing|queued|"")
-                sleep 30
+                sleep 60
                 ;;
               *)
                 echo "::error::CNB build ended with status=${STATUS}"
@@ -256,3 +276,91 @@ jobs:
                 ;;
             esac
           done
+
+      - name: Mirror Canary release to GitHub
+        if: steps.meta.outputs.mode == 'canary'
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          SRC_BRANCH: ${{ steps.meta.outputs.branch }}
+          SRC_SHA: ${{ steps.meta.outputs.sha }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          DL_DIR=/tmp/canary-assets
+          rm -rf "$DL_DIR"
+          python3 -I scripts/cnb-release.py download \
+            --repo "$CNB_DIST_REPO" \
+            --tag "$RELEASE_TAG" \
+            --out "$DL_DIR" \
+            --jobs 4
+
+          ( cd "$DL_DIR" && sha256sum -c SHA256SUMS )
+
+          BUILD_UTC=$(sed -n 's/^ro\.build\.date\.utc=//p' "$DL_DIR/system-build.prop" | head -n 1 || echo unknown)
+          SPL=$(sed -n 's/^ro\.build\.version\.security_patch=//p' "$DL_DIR/system-build.prop" | head -n 1 || echo unknown)
+          CNB_REL_URL="https://cnb.cool/${CNB_DIST_REPO}/-/releases/tag/${RELEASE_TAG}"
+
+          cat > /tmp/canary-notes.md <<EOF
+          Built automatically by CI on every push to \`${SRC_BRANCH}\` (\`${SRC_SHA}\`). These builds skip the full pre-release hardware checklist, so you get the latest drivers, features, and fixes right away—along with whatever fresh bugs came along for the ride.
+
+          - Build stamp (\`ro.build.date.utc\`): \`${BUILD_UTC}\`
+          - Security patch: \`${SPL}\`
+          - Mainland China mirror (CNB): ${CNB_REL_URL}
+          - Included files: OTA package (\`.zip\`), \`boot.img\`, build metadata, and \`SHA256SUMS\` (no installer or \`super.img.zst\`)
+
+          **Before you flash:** Never pushed via the system updater, so your daily driver is safe unless you opt in. Verify the \`.zip\` against \`SHA256SUMS\`, copy it to internal storage, and flash via *Settings → System → System update → Install local update*. Direct downgrading isn't supported—back up your data first. If something breaks, please open an issue with tag \`${RELEASE_TAG}\`, commit \`${SRC_SHA:0:8}\`, and logs.
+
+          ---
+
+          每次\`${SRC_BRANCH}\`分支有新提交时由CI自动编译，省去了发版前的全套真机验收——新驱动和新特性你能抢先用上，当然，新Bug也有机会第一个遇到。
+
+          - 中国大陆直连镜像（CNB公开分发仓）：${CNB_REL_URL}
+          - 包含文件：OTA更新包（\`.zip\`）、\`boot.img\`、构建信息与\`SHA256SUMS\`（不含安装器和全新安装镜像）
+          - 使用方式：建议先按\`SHA256SUMS\`校验，再放入平板内部存储，在“设置 → 系统 → 系统更新 → 安装本地更新”中手动升级。Canary版本不会通过系统更新器推送，刷上去之后没法直接降级，动手前记得备份数据；要是真翻车了，欢迎带着标签\`${RELEASE_TAG}\`、提交号和日志来提Issue。
+          EOF
+
+          if gh release view "$RELEASE_TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" --repo "$GH_REPO" --clobber "$DL_DIR"/*
+            gh release edit "$RELEASE_TAG" --repo "$GH_REPO" --title "Canary ${RELEASE_TAG}" --notes-file /tmp/canary-notes.md --prerelease --latest=false
+          else
+            gh release create "$RELEASE_TAG" \
+              --repo "$GH_REPO" \
+              --target "$SRC_SHA" \
+              --title "Canary ${RELEASE_TAG}" \
+              --notes-file /tmp/canary-notes.md \
+              --prerelease \
+              --latest=false \
+              "$DL_DIR"/*
+          fi
+
+          # 仅滚动清理标记为 Pre-release 且前缀为 canary- 的旧发布，绝不影响正式版 v*
+          python3 - "$GH_REPO" "$CANARY_KEEP" <<'PY'
+          import json, subprocess, sys
+          repo, keep_s = sys.argv[1], sys.argv[2]
+          keep = int(keep_s)
+          raw = subprocess.check_output(
+              ["gh", "release", "list", "--repo", repo, "--limit", "100",
+               "--json", "tagName,isPrerelease,publishedAt,createdAt"],
+              text=True,
+          )
+          rels = [
+              r for r in json.loads(raw)
+              if r.get("isPrerelease") and str(r.get("tagName", "")).startswith("canary-")
+          ]
+          rels.sort(key=lambda r: r.get("publishedAt") or r.get("createdAt") or "", reverse=True)
+          for r in rels[keep:]:
+              tag = r["tagName"]
+              print(f"pruning old GitHub canary release: {tag}")
+              subprocess.check_call(["gh", "release", "delete", tag, "--repo", repo, "--yes", "--cleanup-tag"])
+          PY
+
+          {
+            echo ""
+            echo "### Canary Published"
+            echo ""
+            echo "- GitHub Pre-release: https://github.com/${GH_REPO}/releases/tag/${RELEASE_TAG}"
+            echo "- CNB Public Mirror: ${CNB_REL_URL}"
+          } >> "$GITHUB_STEP_SUMMARY"
+          rm -rf "$DL_DIR" /tmp/canary-notes.md

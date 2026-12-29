@@ -84,6 +84,16 @@ Default partition layout after erasing the entire disk:
 
 **Updating:** OTA updates are installed under Settings → System → System update; the OTA package is downloaded from the mirror above. If the network is poor, you can also get the OTA package another way, put it in the tablet's internal storage and install it with *Install local update* on the same screen.
 
+### Canary builds
+
+Built automatically by CI on every push to `dev`. These builds skip the full pre-release hardware checklist, so you get the latest drivers, features, and fixes right away—along with whatever fresh bugs came along for the ride.
+
+- **Downloads** (pre-releases tagged `canary-*`, keeping the latest 10 builds):
+  - [GitHub Releases](https://github.com/gaokun3-dev/gaokun-android/releases)
+  - [CNB public mirror](https://cnb.cool/gzx7301/gaokun-android-dist/-/releases) (direct access from mainland China; retained for 30 days)
+- **Included files & usage:** Only includes the OTA package (`.zip`), `boot.img`, build metadata, and `SHA256SUMS` (no installer or `super.img.zst`). For existing installations only, via *Settings → System → System update → Install local update*; see [`docs/INSTALL.md`](docs/INSTALL.md#canary-builds).
+- **Before you flash:** Canary builds are never pushed via the system updater, so your daily driver is safe unless you opt in. Direct downgrading isn't supported—back up your data first. If something breaks, please [open an issue](https://github.com/vahiru/gaokun-android/issues/new/choose) with the build tag, commit hash, and logs.
+
 ## Known limitations
 
 The table below lists the limitations to keep in mind in daily use. The full explanation is in [`docs/known-limitations.md`](docs/known-limitations.md).

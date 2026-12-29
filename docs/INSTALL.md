@@ -207,6 +207,20 @@ If an updated system repeatedly fails to finish booting, the machine automatical
 
 > **You cannot go back to the previous version after an update.** Once the new version has booted successfully, the previous system is merged away. The boot menu still lists the other slot, but choosing it will simply fail to boot. A major update (for example Android 16 to 17) also upgrades your user data on its first boot, so even if an older version starts, it may not be able to use that data. To go back, the only way is to reinstall the older version with the Live installer, most likely wiping data. Please back up important data before updating.
 
+### Canary builds
+
+Want to try the latest `dev` changes before a formal release? You can flash a Canary build manually. It's built by CI on every push to `dev` without the full pre-release hardware checklist—and don't worry, it's never pushed via the system updater, so you won't accidentally become a beta tester right before a meeting.
+
+- **Downloads** (tagged `canary-*`, keeping the latest 10 builds):
+  - [GitHub Releases](https://github.com/gaokun3-dev/gaokun-android/releases) (marked as Pre-release)
+  - [CNB public mirror](https://cnb.cool/gzx7301/gaokun-android-dist/-/releases) (direct access from mainland China; retained for 30 days)
+- **Included files:** Only includes the OTA package (`crDroidAndroid-*.zip`), `boot.img`, build metadata, and `SHA256SUMS` (no installer or `super.img.zst`). If you're starting from scratch, install a formal release with the installer first, then upgrade locally.
+- **How to install:**
+  1. Download `crDroidAndroid-*.zip` and `SHA256SUMS` for the build you want, and verify the checksum first.
+  2. Copy the OTA package to the tablet's internal storage.
+  3. Open *Settings → System → System update*, pick *Install local update*, select the zip, and reboot once it's done writing.
+- **Rolling back & feedback:** The same "no direct downgrade" rule applies—going back to a formal release means reinstalling with the Live installer, and most likely wiping your data. If things go sideways, please open an issue with the build tag, commit hash, and logs.
+
 ## The boot menu
 
 The boot menu appears at every start for 5 seconds by default; if you do not choose, the default system starts. You can select an entry with the volume up/down buttons and confirm with the power button, or use the arrow keys and Enter on the keyboard cover. The main entries are:
