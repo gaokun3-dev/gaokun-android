@@ -703,7 +703,7 @@ if [ "$GK3_DIST" = "cnb" ]; then
 
     echo "═══ 4a. CNB 上传前核对：已有的同名载荷必须字节相同（REL-13）═══"
     if [ "${GK3_CNB_OVERWRITE:-0}" = 1 ]; then
-        echo "⚠️ GK3_CNB_OVERWRITE=1：允许覆盖已发布的同名附件" >&2
+        echo "注意：GK3_CNB_OVERWRITE=1，允许覆盖已发布的同名附件" >&2
         CNB_UPLOAD_FLAGS=(--ttl 0 --overwrite)
     else
         python3 -I "$CNB_HELPER" check \

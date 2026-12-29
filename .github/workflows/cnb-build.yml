@@ -199,9 +199,9 @@ jobs:
           DEV_FLAG=$([[ "$IN_DEV" == "true" ]] && echo 1 || echo 0)
           NOCC_FLAG=$([[ "$IN_NO_CCACHE" == "true" ]] && echo 1 || echo 0)
           CLEAN_OUT_FLAG=$([[ "$IN_CLEAN_OUT" == "true" ]] && echo 1 || echo 0)
-          BODY=$(python3 - "$SYNC_BRANCH" "$SRC_SHA" "$CNB_EVENT" "$IN_MODE" "$IN_BRANCH" "$IN_VERSION" "$DEV_FLAG" "$NOCC_FLAG" "$CLEAN_OUT_FLAG" "$RELEASE_TAG" "$CANARY_KEEP" <<'PY'
+          BODY=$(python3 - "$SYNC_BRANCH" "$SRC_SHA" "$CNB_EVENT" "$IN_MODE" "$IN_BRANCH" "$IN_VERSION" "$DEV_FLAG" "$NOCC_FLAG" "$CLEAN_OUT_FLAG" "$RELEASE_TAG" "$CANARY_KEEP" "$CNB_DIST_REPO" <<'PY'
           import json, sys
-          sync_branch, sha, event, mode, branch, version, dev_flag, nocc_flag, clean_out_flag, release_tag, canary_keep = sys.argv[1:]
+          sync_branch, sha, event, mode, branch, version, dev_flag, nocc_flag, clean_out_flag, release_tag, canary_keep, dist_repo = sys.argv[1:]
           env = {
               "GK3_BUILD_MODE": mode,
               "GK3_SRC_BRANCH": branch,
@@ -209,6 +209,7 @@ jobs:
               "GK3_DEV_BUILD": dev_flag,
               "GK3_NO_CCACHE": nocc_flag,
               "GK3_CLEAN_OUT": clean_out_flag,
+              "GK3_DIST_REPO": dist_repo,
           }
           if version:
               env["GK3_VERSION"] = version
@@ -225,7 +226,7 @@ jobs:
           print(json.dumps(payload))
           PY
           )
-          RESP=$(curl -sS -w "\n%{http_code}" -X POST \
+          RESP=$(curl -sS --connect-timeout 15 --max-time 60 -w "\n%{http_code}" -X POST \
             "https://api.cnb.cool/${CNB_BUILD_REPO}/-/build/start" \
             -H "Authorization: Bearer ${CNB_TOKEN}" \
             -H "Accept: application/vnd.cnb.api+json" \
@@ -245,6 +246,7 @@ jobs:
             echo "### CNB Build Triggered"
             echo ""
             echo "- Repo: \`${CNB_BUILD_REPO}\`"
+            echo "- Dist repo: \`${CNB_DIST_REPO}\`"
             echo "- Branch: \`${IN_BRANCH}\` (\`${SRC_SHA}\`)"
             echo "- Sync ref: \`${SYNC_BRANCH}\`"
             echo "- Mode / Event: \`${IN_MODE}\` / \`${CNB_EVENT}\`"
@@ -260,19 +262,36 @@ jobs:
           SN: ${{ steps.cnb.outputs.sn }}
         run: |
           set -euo pipefail
+          err_cnt=0
+          max_err=10
           while true; do
-            RESP=$(curl -sS -w "\n%{http_code}" -X GET \
+            if ! RESP=$(curl -sS --connect-timeout 15 --max-time 45 -w "\n%{http_code}" -X GET \
               "https://api.cnb.cool/${CNB_BUILD_REPO}/-/build/status/${SN}" \
               -H "Authorization: Bearer ${CNB_TOKEN}" \
-              -H "Accept: application/vnd.cnb.api+json")
-            CODE=$(echo "$RESP" | tail -n 1)
-            JSON=$(echo "$RESP" | sed '$d')
-            if [[ "$CODE" -lt 200 || "$CODE" -ge 300 ]]; then
-              echo "::warning::Status poll HTTP ${CODE}, retrying in 60s"
+              -H "Accept: application/vnd.cnb.api+json"); then
+              err_cnt=$((err_cnt + 1))
+              echo "::warning::Status poll curl error (${err_cnt}/${max_err}), retrying in 60s"
+              [[ "$err_cnt" -lt "$max_err" ]] || { echo "::error::Too many consecutive status poll failures"; exit 1; }
               sleep 60
               continue
             fi
-            STATUS=$(python3 -c 'import json,sys; print(json.loads(sys.stdin.read()).get("status",""))' <<< "$JSON")
+            CODE=$(echo "$RESP" | tail -n 1)
+            JSON=$(echo "$RESP" | sed '$d')
+            if [[ ! "$CODE" =~ ^[0-9]+$ || "$CODE" -lt 200 || "$CODE" -ge 300 ]]; then
+              err_cnt=$((err_cnt + 1))
+              echo "::warning::Status poll HTTP ${CODE} (${err_cnt}/${max_err}), retrying in 60s"
+              [[ "$err_cnt" -lt "$max_err" ]] || { echo "::error::Too many consecutive HTTP poll failures"; exit 1; }
+              sleep 60
+              continue
+            fi
+            if ! STATUS=$(python3 -c 'import json,sys; print(json.loads(sys.stdin.read()).get("status",""))' <<< "$JSON"); then
+              err_cnt=$((err_cnt + 1))
+              echo "::warning::Status poll JSON parse error (${err_cnt}/${max_err}), retrying in 60s"
+              [[ "$err_cnt" -lt "$max_err" ]] || { echo "::error::Too many consecutive JSON parse failures"; exit 1; }
+              sleep 60
+              continue
+            fi
+            err_cnt=0
             echo "$(date -u +%FT%TZ) SN=${SN} status=${STATUS}"
             case "$STATUS" in
               success)
@@ -347,23 +366,28 @@ jobs:
               "$DL_DIR"/*
           fi
 
-          # 仅滚动清理标记为 Pre-release 且前缀为 canary- 的旧发布，绝不影响正式版 v*
-          python3 - "$GH_REPO" "$CANARY_KEEP" <<'PY'
+          # 仅滚动清理标记为 Pre-release 且前缀为 canary- 的旧发布，绝不影响正式版 v* 或当前镜像标签
+          python3 - "$GH_REPO" "$CANARY_KEEP" "$RELEASE_TAG" <<'PY'
           import json, subprocess, sys
-          repo, keep_s = sys.argv[1], sys.argv[2]
+          repo, keep_s, current_tag = sys.argv[1], sys.argv[2], sys.argv[3]
           keep = int(keep_s)
+          if keep < 1:
+              raise SystemExit(f"CANARY_KEEP must be >= 1, got {keep}")
           raw = subprocess.check_output(
-              ["gh", "release", "list", "--repo", repo, "--limit", "100",
-               "--json", "tagName,isPrerelease,publishedAt,createdAt"],
+              ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/releases?per_page=100"],
               text=True,
           )
+          pages = json.loads(raw)
+          all_rels = [item for page in pages for item in page]
           rels = [
-              r for r in json.loads(raw)
-              if r.get("isPrerelease") and str(r.get("tagName", "")).startswith("canary-")
+              r for r in all_rels
+              if r.get("prerelease") and str(r.get("tag_name", "")).startswith("canary-")
           ]
-          rels.sort(key=lambda r: r.get("publishedAt") or r.get("createdAt") or "", reverse=True)
+          rels.sort(key=lambda r: r.get("published_at") or r.get("created_at") or "", reverse=True)
           for r in rels[keep:]:
-              tag = r["tagName"]
+              tag = r["tag_name"]
+              if tag == current_tag:
+                  continue
               print(f"pruning old GitHub canary release: {tag}")
               subprocess.check_call(["gh", "release", "delete", tag, "--repo", repo, "--yes", "--cleanup-tag"])
           PY

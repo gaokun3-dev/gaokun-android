@@ -36,11 +36,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: cnb-publish-${{ inputs.version }}
+  group: cnb-publish-dist
   cancel-in-progress: false
 
 env:
   CNB_BUILD_REPO: ${{ vars.CNB_BUILD_REPO || 'gzx7301/gaokun-android' }}
+  CNB_DIST_REPO: ${{ vars.CNB_DIST_REPO || 'gzx7301/gaokun-android-dist' }}
 
 jobs:
   publish:
@@ -59,6 +60,11 @@ jobs:
           [[ "$IN_BRANCH" =~ ^[A-Za-z0-9._/-]+$ && "$IN_BRANCH" != *".."* ]] || { echo "::error::invalid branch: $IN_BRANCH"; exit 1; }
           [[ "$IN_TAG" =~ ^[A-Za-z0-9._+-]+$ ]] || { echo "::error::invalid staging_tag: $IN_TAG"; exit 1; }
           [[ "$IN_VERSION" =~ ^[A-Za-z0-9._+-]+$ ]] || { echo "::error::invalid version: $IN_VERSION"; exit 1; }
+          TAG_PREFIX="candidate-v${IN_VERSION}-"
+          if [[ "$IN_TAG" != "${TAG_PREFIX}"* || ! "${IN_TAG#"$TAG_PREFIX"}" =~ ^[0-9]+$ ]]; then
+            echo "::error::staging_tag must match ${TAG_PREFIX}<UTC_DIGITS>, got: $IN_TAG"
+            exit 1
+          fi
           if [[ -n "$IN_SDK" && ! "$IN_SDK" =~ ^[0-9]+$ ]]; then
             echo "::error::os_sdk_level must be digits: $IN_SDK"
             exit 1
@@ -105,13 +111,14 @@ jobs:
         run: |
           set -euo pipefail
           OW_FLAG=$([[ "$IN_OVERWRITE" == "true" ]] && echo 1 || echo 0)
-          BODY=$(python3 - "$SYNC_BRANCH" "$SRC_SHA" "$IN_TAG" "$IN_VERSION" "$IN_SDK" "$OW_FLAG" <<'PY'
+          BODY=$(python3 - "$SYNC_BRANCH" "$SRC_SHA" "$IN_TAG" "$IN_VERSION" "$IN_SDK" "$OW_FLAG" "$CNB_DIST_REPO" <<'PY'
           import json, sys
-          sync_branch, sha, stag, ver, sdk, ow = sys.argv[1:]
+          sync_branch, sha, stag, ver, sdk, ow, dist_repo = sys.argv[1:]
           env = {
               "GK3_STAGING_TAG": stag,
               "GK3_VERSION": ver,
               "GK3_CNB_OVERWRITE": ow,
+              "GK3_DIST_REPO": dist_repo,
           }
           if sdk:
               env["GK3_OS_SDK_LEVEL"] = sdk
@@ -125,7 +132,7 @@ jobs:
           print(json.dumps(payload))
           PY
           )
-          RESP=$(curl -sS -w "\n%{http_code}" -X POST \
+          RESP=$(curl -sS --connect-timeout 15 --max-time 60 -w "\n%{http_code}" -X POST \
             "https://api.cnb.cool/${CNB_BUILD_REPO}/-/build/start" \
             -H "Authorization: Bearer ${CNB_TOKEN}" \
             -H "Accept: application/vnd.cnb.api+json" \
@@ -145,6 +152,7 @@ jobs:
             echo "### CNB Publish Triggered"
             echo ""
             echo "- Repo: \`${CNB_BUILD_REPO}\`"
+            echo "- Dist repo: \`${CNB_DIST_REPO}\`"
             echo "- Staging tag: \`${IN_TAG}\`"
             echo "- Target version: \`v${IN_VERSION}\`"
             echo "- SN: \`${SN}\`"
@@ -158,19 +166,36 @@ jobs:
           SN: ${{ steps.cnb.outputs.sn }}
         run: |
           set -euo pipefail
+          err_cnt=0
+          max_err=10
           while true; do
-            RESP=$(curl -sS -w "\n%{http_code}" -X GET \
+            if ! RESP=$(curl -sS --connect-timeout 15 --max-time 45 -w "\n%{http_code}" -X GET \
               "https://api.cnb.cool/${CNB_BUILD_REPO}/-/build/status/${SN}" \
               -H "Authorization: Bearer ${CNB_TOKEN}" \
-              -H "Accept: application/vnd.cnb.api+json")
-            CODE=$(echo "$RESP" | tail -n 1)
-            JSON=$(echo "$RESP" | sed '$d')
-            if [[ "$CODE" -lt 200 || "$CODE" -ge 300 ]]; then
-              echo "::warning::Status poll HTTP ${CODE}, retrying in 30s"
+              -H "Accept: application/vnd.cnb.api+json"); then
+              err_cnt=$((err_cnt + 1))
+              echo "::warning::Status poll curl error (${err_cnt}/${max_err}), retrying in 30s"
+              [[ "$err_cnt" -lt "$max_err" ]] || { echo "::error::Too many consecutive status poll failures"; exit 1; }
               sleep 30
               continue
             fi
-            STATUS=$(python3 -c 'import json,sys; print(json.loads(sys.stdin.read()).get("status",""))' <<< "$JSON")
+            CODE=$(echo "$RESP" | tail -n 1)
+            JSON=$(echo "$RESP" | sed '$d')
+            if [[ ! "$CODE" =~ ^[0-9]+$ || "$CODE" -lt 200 || "$CODE" -ge 300 ]]; then
+              err_cnt=$((err_cnt + 1))
+              echo "::warning::Status poll HTTP ${CODE} (${err_cnt}/${max_err}), retrying in 30s"
+              [[ "$err_cnt" -lt "$max_err" ]] || { echo "::error::Too many consecutive HTTP poll failures"; exit 1; }
+              sleep 30
+              continue
+            fi
+            if ! STATUS=$(python3 -c 'import json,sys; print(json.loads(sys.stdin.read()).get("status",""))' <<< "$JSON"); then
+              err_cnt=$((err_cnt + 1))
+              echo "::warning::Status poll JSON parse error (${err_cnt}/${max_err}), retrying in 30s"
+              [[ "$err_cnt" -lt "$max_err" ]] || { echo "::error::Too many consecutive JSON parse failures"; exit 1; }
+              sleep 30
+              continue
+            fi
+            err_cnt=0
             echo "$(date -u +%FT%TZ) SN=${SN} status=${STATUS}"
             case "$STATUS" in
               success)
