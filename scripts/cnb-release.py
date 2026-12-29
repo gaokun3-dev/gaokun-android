@@ -13,6 +13,7 @@
   download         下载Release附件并校验SHA-256
   publish-git      向分发仓库分支写入并推送文本文件（如ota/gaokun3.json、relnotes/）
   prune            按tag前缀保留最新N个Release，其余预览或删除
+  prune-assets     按资产前缀清理未被给定sha256清单引用的旧分卷资产
 """
 
 import argparse
@@ -56,6 +57,13 @@ def redact(text: str, token: str) -> str:
     # 防止URL中的basic auth凭据泄露
     text = re.sub(r"(https?://)[^/@:\s]+:[^/@\s]+@", r"\1***:***@", text)
     return text
+
+
+def redact_url(url: str, token: str) -> str:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.query:
+        url = urllib.parse.urlunparse(parsed._replace(query="..."))
+    return redact(url, token)
 
 
 def sha256_file(path: str) -> str:
@@ -108,6 +116,7 @@ def api_request(
         headers["Content-Type"] = "application/json"
 
     last_err: Optional[Exception] = None
+    safe_url = redact_url(url, token)
     for attempt in range(1, retries + 1):
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
@@ -125,18 +134,18 @@ def api_request(
                 return 404, None
             if e.code in (408, 429, 500, 502, 503, 504) and attempt < retries:
                 wait = attempt * 3
-                eprint(f"提示：{method} {url} 返回HTTP {e.code}，{wait}s后重试（{attempt}/{retries}）")
+                eprint(f"提示：{method} {safe_url} 返回HTTP {e.code}，{wait}s后重试（{attempt}/{retries}）")
                 time.sleep(wait)
                 continue
-            raise RuntimeError(f"CNB API请求失败：{method} {url} -> HTTP {e.code}: {redact(raw[:500], token)}")
+            raise RuntimeError(f"CNB API请求失败：{method} {safe_url} -> HTTP {e.code}: {redact(raw[:500], token)}")
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             last_err = e
             if attempt < retries:
                 wait = attempt * 3
-                eprint(f"提示：{method} {url} 网络错误（{redact(str(e), token)}），{wait}s后重试（{attempt}/{retries}）")
+                eprint(f"提示：{method} {safe_url} 网络错误（{redact(str(e), token)}），{wait}s后重试（{attempt}/{retries}）")
                 time.sleep(wait)
                 continue
-    raise RuntimeError(f"CNB API请求失败：{method} {url} -> {redact(str(last_err), token)}")
+    raise RuntimeError(f"CNB API请求失败：{method} {safe_url} -> {redact(str(last_err), token)}")
 
 
 def encode_repo(repo: str) -> str:
@@ -228,6 +237,13 @@ def cmd_ensure_release(args: argparse.Namespace) -> int:
     api_base, _, token = get_env_config()
     existing = get_release_by_tag(api_base, token, args.repo, args.tag)
     if existing is not None:
+        existing_pre = bool(existing.get("prerelease"))
+        want_pre = bool(args.prerelease)
+        if existing_pre != want_pre:
+            raise SystemExit(
+                f"错误：Release {args.repo}@{args.tag} 已存在且 prerelease={existing_pre} "
+                f"与请求 prerelease={want_pre} 冲突，拒绝复用"
+            )
         eprint(f"已存在Release：{args.repo}@{args.tag}（id={existing.get('id')}）")
         print(json.dumps(existing, ensure_ascii=False, indent=2))
         return 0
@@ -507,8 +523,11 @@ def cmd_publish_git(args: argparse.Namespace) -> int:
 
 
 def cmd_prune(args: argparse.Namespace) -> int:
+    if args.keep < 1:
+        raise SystemExit("错误：--keep 必须 >= 1")
     api_base, _, token = get_env_config()
     rpath = encode_repo(args.repo)
+    excludes = set(args.exclude_tag or [])
     matched: List[Dict[str, Any]] = []
     page = 1
     page_size = 50
@@ -523,19 +542,24 @@ def cmd_prune(args: argparse.Namespace) -> int:
             break
         for rel in items:
             tag = str(rel.get("tag_name") or "")
-            if tag.startswith(args.prefix):
-                matched.append(rel)
+            if not tag.startswith(args.prefix):
+                continue
+            if args.prerelease_only and not bool(rel.get("prerelease")):
+                continue
+            matched.append(rel)
         if len(items) < page_size:
             break
         page += 1
 
-    matched.sort(key=lambda r: str(r.get("created_at") or r.get("published_at") or ""), reverse=True)
-    keep = matched[: max(0, args.keep)]
-    drop = matched[max(0, args.keep) :]
+    matched.sort(key=lambda r: str(r.get("published_at") or r.get("created_at") or ""), reverse=True)
+    keep = matched[: args.keep]
+    drop = [r for r in matched[args.keep :] if str(r.get("tag_name") or "") not in excludes]
+    excluded_from_drop = [r for r in matched[args.keep :] if str(r.get("tag_name") or "") in excludes]
+    keep.extend(excluded_from_drop)
 
     eprint(f"匹配前缀 {args.prefix!r} 共{len(matched)}个，保留{len(keep)}个，待删除{len(drop)}个")
     for rel in keep:
-        eprint(f"  [保留] {rel.get('tag_name')} ({rel.get('created_at', '')})")
+        eprint(f"  [保留] {rel.get('tag_name')} ({rel.get('published_at') or rel.get('created_at', '')})")
     for rel in drop:
         rid = str(rel.get("id"))
         tag = rel.get("tag_name")
@@ -544,6 +568,59 @@ def cmd_prune(args: argparse.Namespace) -> int:
             eprint(f"  [已删] {tag} (id={rid})")
         else:
             eprint(f"  [计划删除] {tag} (id={rid})（加--go执行删除）")
+    return 0
+
+
+def cmd_prune_assets(args: argparse.Namespace) -> int:
+    if not args.keep_manifest:
+        raise SystemExit("错误：prune-assets 必须至少指定一个 --keep-manifest")
+    keep_names = set()
+    for mf in args.keep_manifest:
+        if not os.path.isfile(mf):
+            raise SystemExit(f"错误：清单文件不存在：{mf}")
+        with open(mf, "r", encoding="utf-8") as f:
+            for line in f:
+                parts = line.strip().split()
+                if len(parts) >= 2:
+                    keep_names.add(parts[1].lstrip("*"))
+    if not keep_names:
+        raise SystemExit("错误：--keep-manifest 中未解析到任何保留文件名，拒绝清空全部资产")
+
+    api_base, _, token = get_env_config()
+    rel = get_release_by_tag(api_base, token, args.repo, args.tag)
+    if rel is None:
+        eprint(f"Release {args.repo}@{args.tag} 不存在，无需清理")
+        return 0
+    rid = str(rel["id"])
+    rpath = encode_repo(args.repo)
+    assets = rel.get("assets") or []
+    to_drop = []
+    for asset in assets:
+        if not isinstance(asset, dict):
+            continue
+        name = str(asset.get("name") or "")
+        if not name.startswith(args.prefix):
+            continue
+        if name in keep_names:
+            continue
+        to_drop.append(asset)
+
+    eprint(f"{args.repo}@{args.tag} 匹配前缀 {args.prefix!r} 待清理旧资产 {len(to_drop)} 个（保留引用 {len(keep_names)} 个）")
+    for asset in to_drop:
+        aid = str(asset.get("id") or "")
+        name = str(asset.get("name") or "")
+        if not aid:
+            eprint(f"  [跳过] {name}（缺少asset id）")
+            continue
+        if args.go:
+            api_request(
+                "DELETE",
+                f"{api_base}/{rpath}/-/releases/{urllib.parse.quote(rid, safe='')}/assets/{urllib.parse.quote(aid, safe='')}",
+                token,
+            )
+            eprint(f"  [已删] {name} (id={aid})")
+        else:
+            eprint(f"  [计划删除] {name} (id={aid})（加--go执行删除）")
     return 0
 
 
@@ -600,8 +677,18 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--repo", required=True)
     sp.add_argument("--prefix", required=True)
     sp.add_argument("--keep", type=int, required=True)
+    sp.add_argument("--prerelease-only", action="store_true", help="仅匹配prerelease=true的Release")
+    sp.add_argument("--exclude-tag", action="append", default=[], help="永久排除指定tag（可重复）")
     sp.add_argument("--go", action="store_true")
     sp.set_defaults(func=cmd_prune)
+
+    sp = sub.add_parser("prune-assets", help="按前缀清理未被sha256清单引用的旧资产")
+    sp.add_argument("--repo", required=True)
+    sp.add_argument("--tag", required=True)
+    sp.add_argument("--prefix", required=True)
+    sp.add_argument("--keep-manifest", action="append", default=[], help="保留清单文件路径（可重复）")
+    sp.add_argument("--go", action="store_true")
+    sp.set_defaults(func=cmd_prune_assets)
 
     return p
 

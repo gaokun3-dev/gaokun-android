@@ -14,7 +14,7 @@ CNB私有仓库的Release附件与raw文件不能匿名下载，而系统更新�
 
 已验证CNB公开仓库的访问行为：
 
-- `https://cnb.cool/gzx7301/gaokun-android-dist/-/git/raw/main/ota/gaokun3.json`直接返回`HTTP/2 200`（无3xx重定向），满足`Updater`约束。
+- 公开仓raw直链（如首次正式发布后的`https://cnb.cool/gzx7301/gaokun-android-dist/-/git/raw/main/ota/gaokun3.json`）直接返回`HTTP/2 200`（无3xx重定向），满足`Updater`约束（正式发布前该路径返回404属预期）。
 - `https://cnb.cool/gzx7301/gaokun-android-dist/-/releases/download/<tag>/<file>`对`HEAD`返回`HTTP/2 200`与`Content-Length`，对带`Range`的`GET`经`302`跳转后返回`206`，支持安装器断点续传。
 
 ## 二、一次性配置
@@ -33,12 +33,12 @@ CNB私有仓库的Release附件与raw文件不能匿名下载，而系统更新�
 | [`.cnb.yml`](../../.cnb.yml) | 定义`api_trigger_kernel`（16核）、`api_trigger_warmup_repo`（8核+`/cache/crdroid:copy-on-write`，阶段超时`4h`）、`api_trigger_build`（64核+`/cache/crdroid`与`/cache/ccache` CoW缓存卷，阶段超时`4h`以对齐CNB实测`maxPipelineRunTime: 4h`）与`api_trigger_publish`（4核）四个API触发流水线 |
 | [`.cnb/Dockerfile`](../../.cnb/Dockerfile) | 基于`ubuntu:24.04`，固化AOSP宿主依赖、`repo`、`gcc-12.2.0-nolibc`、Rust `1.99.1`与`bindgen-cli@0.73.2` |
 | [`.cnb/scripts/build-kernel.sh`](../../.cnb/scripts/build-kernel.sh) | 调用[`scripts/kernel-prepare.sh`](../../scripts/kernel-prepare.sh)准备并编译Linux 7.4内核与DTB |
-| [`.cnb/scripts/build.sh`](../../.cnb/scripts/build.sh) | 支持`kernel-only`、`warmup-repo`、`test`、`canary`与`candidate`五种模式。采用两级缓存：L1为节点本地CoW卷（`/cache/crdroid`与`/cache/ccache`，实测共享配额`512G`；命中L1热缓存时仅对`$REPO_LREV`变动的仓库重置工作区，保留未变动已打补丁仓库的mtime以维持增量编译命中，并在重试时兜底全树清理）；因CNB CoW卷仅在单节点内有效且平台按多节点调度，L2将`--depth=1`的`.repo`（约35G）与`ccache`（默认上限80G，可通过`GK3_CCACHE_MAX_SIZE`调整；无基线或新增未命中达到`GK3_CCACHE_UPLOAD_MIN_MISSES`默认200时才刷新L2快照，轻量增量仅靠L1 CoW保留，避免大容量重传拖慢构建）以`zstd -T0 -1`拆分为`2000m`分卷托管在私有Release `cache-crdroid-17.0`与`cache-ccache-17.0`（`.sha256`清单作为最后上传的原子标记），新节点冷启动时内网并发下载恢复。拉取阶段自动探测AOSP源（`android.googlesource.com`→北外BFSU→中科大USTC），`git-repo`走GitHub镜像，先预拉取local manifest中新钉住的GitHub 40位SHA再按`-n`与`-l -d`顺序同步并每60秒打印同步心跳，`prepare-tree.sh`内置3次重试以应对高通/GitHub瞬时网络抖动。`out`必须作为`/cache/crdroid/out`真实目录配合相对`OUT_DIR=out`（Android 17 Siso要求相对`OUT_DIR`，且`vendor/addons/prebuilt/bootanimation`的`sbox`规则硬编码`../../../../../`相对路径，软链会跳出源码树）；`canary`/`test`模式保留`$SRC/out`供CoW持久化增量编译（每次启动预清旧`build.prop`与打包zip，剩余空间低于80 GiB自动清空，结束时仅清理超大打包zip与`target_files`中间包以控制卷占用），`candidate`模式或`GK3_CLEAN_OUT=1`强制全量清空。64核/128 GiB（无Swap）下默认并发封顶`-j48`（可通过`GK3_BUILD_JOBS`覆盖）；构建期间每5分钟打印心跳，失败时输出`m.log`中的`FAILED:`块、`out/siso_output`、`out/siso_failed_commands.sh`与内存状态。`canary`模式强制拒绝`GK3_DEV_BUILD=1`，以`--target main`直接上传OTA包、`boot.img`、元数据与`SHA256SUMS`至公开分发仓`gzx7301/gaokun-android-dist`的Pre-release（保留30天、滚动保留最新10个，不触碰正式版`ota/gaokun3.json`与`v*`） |
-| [`.cnb/scripts/publish.sh`](../../.cnb/scripts/publish.sh) | 零重建晋升：下载私有候选Release，校验完整性、A档验收报告与REL-13同名冲突，再按“产物→发版说明→`ota/gaokun3.json`”顺序发布至公开分发仓 |
-| [`scripts/cnb-release.py`](../../scripts/cnb-release.py) | 纯Python 3标准库工具，封装CNB Release 3步预签名上传、校验下载（均支持`--jobs`多线程并发）、Git分发仓推送与滚动清理；对外层对象存储URL的PUT/302跳转不透传`Authorization`头 |
+| [`.cnb/scripts/build.sh`](../../.cnb/scripts/build.sh) | 支持`kernel-only`、`warmup-repo`、`test`、`canary`与`candidate`五种模式。采用两级缓存：L1为节点本地CoW卷（`/cache/crdroid`与`/cache/ccache`，实测共享配额`512G`；命中L1热缓存时仅对`$REPO_LREV`变动的仓库重置工作区，保留未变动已打补丁仓库的mtime以维持增量编译命中，并在重试时兜底全树清理）；因CNB CoW卷仅在单节点内有效且平台按多节点调度，L2将`--depth=1`的`.repo`（约35G）与`ccache`（默认上限80G，可通过`GK3_CCACHE_MAX_SIZE`调整；无远端基线或新增未命中达到`GK3_CCACHE_UPLOAD_MIN_MISSES`默认200时才刷新L2快照，轻量增量仅靠L1 CoW保留，避免大容量重传拖慢构建）以`zstd -T0 -1`拆分为带独立快照标识的不可变`2000m`分卷托管在私有Release `cache-crdroid-17.0`与`cache-ccache-17.0`（`.sha256`清单仅在全部分卷校验上传成功后最后发布，随后清理更旧的废弃分卷），新节点冷启动时内网并发下载校验并临时解压替换。拉取阶段自动探测AOSP源（`android.googlesource.com`→北外BFSU→中科大USTC），`git-repo`走GitHub镜像，先预拉取local manifest中新钉住的GitHub 40位SHA再按`-n`与`-l -d`顺序同步并每60秒打印同步心跳，`prepare-tree.sh`内置3次重试以应对高通/GitHub瞬时网络抖动。`out`必须作为`/cache/crdroid/out`真实目录配合相对`OUT_DIR=out`（Android 17 Siso要求相对`OUT_DIR`，且`vendor/addons/prebuilt/bootanimation`的`sbox`规则硬编码`../../../../../`相对路径，软链会跳出源码树）；`canary`/`test`模式保留`$SRC/out`供CoW持久化增量编译（持久化`.gk3-build-variant`标记，开发模式切换时自动清空；启动时预清旧`build.prop`、`adb_keys`与打包zip，在恢复ccache后检查剩余空间低于80 GiB自动清空；结束时仅清理超大打包zip与`target_files_intermediates`），`candidate`模式或`GK3_CLEAN_OUT=1`强制全量清空。`GK3_NO_CCACHE=1`在加载`envsetup.sh`后显式禁用ccache。64核/128 GiB（无Swap）下默认并发封顶`-j48`（可通过`GK3_BUILD_JOBS`覆盖）；构建期间每5分钟打印心跳，失败时输出`m.log`中的`FAILED:`块、`out/siso_output`、`out/siso_failed_commands.sh`与内存状态。`canary`模式强制拒绝`GK3_DEV_BUILD=1`、跳过私有blobs仓、校验`canary-*`标签命名空间与非开发ADB/待机/时间戳/内核/DTB/gk3boot产物门禁，以`--target main`和`--no-overwrite-diff`直接上传OTA包、`boot.img`、元数据、脱敏`build-info.txt`与`SHA256SUMS`至公开分发仓`gzx7301/gaokun-android-dist`的Pre-release（保留30天、滚动保留最新10个，不触碰正式版`ota/gaokun3.json`与`v*`） |
+| [`.cnb/scripts/publish.sh`](../../.cnb/scripts/publish.sh) | 零重建晋升：下载私有候选Release，强校验`candidate-v<version>-<UTC>`标签与`vendor-build.prop`版本绑定、全部`SHA256SUMS`与GPL源码附件、A档验收报告、REL-13同名冲突及线上OTA清单时间戳防回退，再按“产物→发版说明与`ota/gaokun3.json`单提交原子推送”顺序发布至公开分发仓，最后匿名GET校验无重定向且内容一致 |
+| [`scripts/cnb-release.py`](../../scripts/cnb-release.py) | 纯Python 3标准库工具，封装CNB Release 3步预签名上传、`ensure-release`预发布属性冲突校验、校验下载（均支持`--jobs`多线程并发）、Git分发仓推送、Release滚动清理与不可变L2分卷`prune-assets`清理；对外层对象存储URL的PUT/302跳转不透传`Authorization`头并对错误日志URL查询串脱敏 |
 | [`scripts/release.sh`](../../scripts/release.sh) | 默认后端改为`GK3_DIST=cnb`，原生支持`GK3_STAGE_DIR`保留干跑产物目录；保留`GK3_DIST=r2`作为显式过渡选项 |
-| [`.github/workflows/cnb-build.yml`](../../.github/workflows/cnb-build.yml) | 在GitHub `dev`分支有新推送时自动同步至CNB `refs/heads/dev`并触发`canary`构建，等待完成后从CNB公开分发仓拉取并校验`SHA256SUMS`，再以内置`GITHUB_TOKEN`镜像发布至GitHub Pre-release（同样滚动保留最新10个）；也支持手动`workflow_dispatch`指定分支、模式（`canary`/`test`/`candidate`/`kernel-only`）与`clean_out`强制全量清理开关 |
-| [`.github/workflows/cnb-publish.yml`](../../.github/workflows/cnb-publish.yml) | 在GitHub Actions手动触发零重建晋升发布 |
+| [`.github/workflows/cnb-build.yml`](../../.github/workflows/cnb-build.yml) | 在GitHub `dev`分支有新推送时自动同步至CNB `refs/heads/dev`并触发`canary`构建（同组并发默认`cancel-in-progress: false`，运行中如连续推送多笔仅保留最新一笔排队以节省64核额度），等待完成后从CNB公开分发仓拉取并校验`SHA256SUMS`，再以内置`GITHUB_TOKEN`镜像发布至GitHub Pre-release（完整分页滚动保留最新10个）；透传`CNB_DIST_REPO`并对轮询加入超时与瞬时异常重试；也支持手动`workflow_dispatch`指定分支、模式（`canary`/`test`/`candidate`/`kernel-only`）与`clean_out`强制全量清理开关 |
+| [`.github/workflows/cnb-publish.yml`](../../.github/workflows/cnb-publish.yml) | 在GitHub Actions手动触发零重建晋升发布（全局互斥并发组`cnb-publish-dist`，强校验候选标签并透传`CNB_DIST_REPO`） |
 | [`.github/workflows/cnb-sync.yml`](../../.github/workflows/cnb-sync.yml) | 在GitHub `main`推送时自动镜像至CNB `refs/heads/main`（`dev`推送由`cnb-build.yml`原子同步并触发构建，避免并发抢推）；手动触发时同时同步`main`与`dev` |
 
 ## 四、使用流程
@@ -53,7 +53,7 @@ CNB私有仓库的Release附件与raw文件不能匿名下载，而系统更新�
 
 ## 五、拆分仓后续去R2化改动清单
 
-以下仓库独立于本仓维护，切换至CNB公开分发仓后需同步修改：
+以下仓库独立于本仓维护。在设备树与两种安装器尚未完成切换并验证前，正式版若需继续服务既有设备，仍应保留R2（`GK3_DIST=r2`）与GitHub正式Release过渡兼容发布：
 
 - `gaokun3-dev/android_device_huawei_gaokun3`：`overlay/packages/apps/Updater/app/src/main/res/values/strings.xml`
   - `updater_server_url`改为`https://cnb.cool/gzx7301/gaokun-android-dist/-/git/raw/main/ota/{device}.json`

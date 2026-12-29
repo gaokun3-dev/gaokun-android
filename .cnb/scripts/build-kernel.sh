@@ -67,7 +67,7 @@ echo "== build"
 KBUILD_BUILD_USER=gk3cnb KBUILD_BUILD_HOST=cnb \
     make -C "$T" O="$O" ARCH=arm64 CROSS_COMPILE="$CROSS" LOCALVERSION=+ \
         -j"$(nproc)" vmlinuz.efi qcom/sc8280xp-huawei-gaokun3.dtb > "$K/make.log" 2>&1 \
-    || { grep -n ' error\|Error [0-9]' "$K/make.log" | head -n 30; echo "--- make.log tail ---"; tail -n 30 "$K/make.log"; exit 1; }
+    || { grep -n ' error\|Error [0-9]' "$K/make.log" | head -n 30 || true; echo "--- make.log tail ---"; tail -n 30 "$K/make.log"; exit 1; }
 echo "compiler warnings: $(grep -c 'warning:' "$K/make.log" || true)"
 
 cp "$O/arch/arm64/boot/vmlinuz.efi" "$K/vmlinuz.efi"
