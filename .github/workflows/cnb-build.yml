@@ -1,0 +1,258 @@
+# 在 GitHub 触发 CNB 云原生构建（crDroid 17.0 ROM 与 Linux 7.4 内核）。
+# 触发方式：
+#   1. 推送到 dev 分支时自动同步至 CNB refs/heads/dev 并触发一轮 test 构建（不阻塞等待）。
+#   2. 在 Actions 页面手动触发（workflow_dispatch），可选任意分支、mode 与选项。
+# 所需配置：仓库 Secret CNB_TOKEN（需 repo-code:rw、repo-cnb-trigger:rw、repo-cnb-detail:r）；
+# 可选仓库变量 CNB_BUILD_REPO（默认 gzx7301/gaokun-android）。
+name: CNB Build
+
+run-name: CNB Build (${{ github.event_name == 'push' && 'test' || inputs.mode }}) ${{ github.event_name == 'push' && github.ref_name || inputs.branch }}
+
+on:
+  push:
+    branches:
+      - dev
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Branch of this repository to sync and build on CNB
+        required: true
+        default: dev
+      mode:
+        description: Build mode
+        required: true
+        type: choice
+        options:
+          - test
+          - candidate
+          - kernel-only
+        default: test
+      version:
+        description: GK3_VERSION (required for candidate mode, e.g. 1.1.0)
+        required: false
+        default: ''
+      dev_build:
+        description: Enable GAOKUN3_DEV_BUILD=1 (test mode only)
+        required: false
+        type: boolean
+        default: false
+      no_ccache:
+        description: Disable ccache for this build
+        required: false
+        type: boolean
+        default: false
+      wait_for_cnb:
+        description: Poll CNB build status until completion
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cnb-build-${{ github.event_name == 'push' && github.ref_name || inputs.branch }}-${{ github.event_name == 'push' && 'test' || inputs.mode }}
+  cancel-in-progress: false
+
+env:
+  CNB_BUILD_REPO: ${{ vars.CNB_BUILD_REPO || 'gzx7301/gaokun-android' }}
+
+jobs:
+  trigger:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Validate inputs and resolve branch SHA
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_REF: ${{ github.ref_name }}
+          PUSH_SHA: ${{ github.sha }}
+          IN_BRANCH: ${{ inputs.branch }}
+          IN_MODE: ${{ inputs.mode }}
+          IN_VERSION: ${{ inputs.version }}
+          IN_DEV: ${{ inputs.dev_build }}
+          IN_NO_CCACHE: ${{ inputs.no_ccache }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            BRANCH="$PUSH_REF"
+            MODE="test"
+            VERSION=""
+            DEV_BUILD="false"
+            NO_CCACHE="false"
+            SHA="$PUSH_SHA"
+          else
+            BRANCH="$IN_BRANCH"
+            MODE="$IN_MODE"
+            VERSION="$IN_VERSION"
+            DEV_BUILD="$IN_DEV"
+            NO_CCACHE="$IN_NO_CCACHE"
+            SHA=""
+          fi
+
+          [[ "$BRANCH" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "::error::invalid branch name: $BRANCH"; exit 1; }
+          if [[ "$BRANCH" == *".."* ]]; then
+            echo "::error::branch name must not contain '..'"
+            exit 1
+          fi
+          if [[ "$MODE" == "candidate" ]]; then
+            [[ -n "$VERSION" ]] || { echo "::error::version is required when mode=candidate"; exit 1; }
+            [[ "$VERSION" =~ ^[A-Za-z0-9._+-]+$ ]] || { echo "::error::invalid version: $VERSION"; exit 1; }
+            [[ "$DEV_BUILD" != "true" ]] || { echo "::error::dev_build cannot be true when mode=candidate"; exit 1; }
+          elif [[ -n "$VERSION" ]]; then
+            [[ "$VERSION" =~ ^[A-Za-z0-9._+-]+$ ]] || { echo "::error::invalid version: $VERSION"; exit 1; }
+          fi
+
+          if [[ "$MODE" == "kernel-only" ]]; then
+            EVENT="api_trigger_kernel"
+          else
+            EVENT="api_trigger_build"
+          fi
+
+          if [[ -z "$SHA" ]]; then
+            SHA=$(git ls-remote --heads "https://github.com/${{ github.repository }}.git" "refs/heads/${BRANCH}" \
+                  | awk -v r="refs/heads/${BRANCH}" '$2 == r { print $1 }')
+          fi
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::branch not found: $BRANCH"; exit 1; }
+
+          if [[ "$BRANCH" == "main" || "$BRANCH" == "dev" ]]; then
+            SYNC_BRANCH="$BRANCH"
+          else
+            SYNC_BRANCH="gh-sync/${BRANCH}"
+          fi
+
+          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+          echo "mode=$MODE" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "dev_build=$DEV_BUILD" >> "$GITHUB_OUTPUT"
+          echo "no_ccache=$NO_CCACHE" >> "$GITHUB_OUTPUT"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "event=$EVENT" >> "$GITHUB_OUTPUT"
+          echo "sync_branch=$SYNC_BRANCH" >> "$GITHUB_OUTPUT"
+          echo "Resolved ${BRANCH} -> ${SHA} (mode=${MODE}, event=${EVENT}, sync_branch=${SYNC_BRANCH})"
+
+      - name: Checkout source commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.meta.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Sync branch to CNB build repo
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          SYNC_BRANCH: ${{ steps.meta.outputs.sync_branch }}
+        run: |
+          set -euo pipefail
+          [[ -n "$CNB_TOKEN" ]] || { echo "::error::Secret CNB_TOKEN is not configured"; exit 1; }
+          PUSH_OUT=$(GIT_TERMINAL_PROMPT=0 git push --force \
+            "https://cnb:${CNB_TOKEN}@cnb.cool/${CNB_BUILD_REPO}.git" \
+            "HEAD:refs/heads/${SYNC_BRANCH}" 2>&1) || {
+              echo "::error::Failed to push to CNB ${CNB_BUILD_REPO}@${SYNC_BRANCH}"
+              echo "$PUSH_OUT" | sed "s/${CNB_TOKEN}/***/g"
+              exit 1
+            }
+          echo "$PUSH_OUT" | sed "s/${CNB_TOKEN}/***/g"
+
+      - name: Trigger CNB build
+        id: cnb
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          IN_BRANCH: ${{ steps.meta.outputs.branch }}
+          IN_MODE: ${{ steps.meta.outputs.mode }}
+          IN_VERSION: ${{ steps.meta.outputs.version }}
+          IN_DEV: ${{ steps.meta.outputs.dev_build }}
+          IN_NO_CCACHE: ${{ steps.meta.outputs.no_ccache }}
+          SRC_SHA: ${{ steps.meta.outputs.sha }}
+          CNB_EVENT: ${{ steps.meta.outputs.event }}
+          SYNC_BRANCH: ${{ steps.meta.outputs.sync_branch }}
+        run: |
+          set -euo pipefail
+          DEV_FLAG=$([[ "$IN_DEV" == "true" ]] && echo 1 || echo 0)
+          NOCC_FLAG=$([[ "$IN_NO_CCACHE" == "true" ]] && echo 1 || echo 0)
+          BODY=$(python3 - "$SYNC_BRANCH" "$SRC_SHA" "$CNB_EVENT" "$IN_MODE" "$IN_BRANCH" "$IN_VERSION" "$DEV_FLAG" "$NOCC_FLAG" <<'PY'
+          import json, sys
+          sync_branch, sha, event, mode, branch, version, dev_flag, nocc_flag = sys.argv[1:]
+          env = {
+              "GK3_BUILD_MODE": mode,
+              "GK3_SRC_BRANCH": branch,
+              "GK3_SRC_SHA": sha,
+              "GK3_DEV_BUILD": dev_flag,
+              "GK3_NO_CCACHE": nocc_flag,
+          }
+          if version:
+              env["GK3_VERSION"] = version
+          payload = {
+              "branch": sync_branch,
+              "sha": sha,
+              "event": event,
+              "title": f"[{mode}] {branch} @ {sha[:8]}" + (f" (v{version})" if version else ""),
+              "env": env,
+          }
+          print(json.dumps(payload))
+          PY
+          )
+          RESP=$(curl -sS -w "\n%{http_code}" -X POST \
+            "https://api.cnb.cool/${CNB_BUILD_REPO}/-/build/start" \
+            -H "Authorization: Bearer ${CNB_TOKEN}" \
+            -H "Accept: application/vnd.cnb.api+json" \
+            -H "Content-Type: application/json" \
+            -d "$BODY")
+          CODE=$(echo "$RESP" | tail -n 1)
+          JSON=$(echo "$RESP" | sed '$d')
+          if [[ "$CODE" -lt 200 || "$CODE" -ge 300 ]]; then
+            echo "::error::CNB start-build failed (HTTP ${CODE}): $(echo "$JSON" | sed "s/${CNB_TOKEN}/***/g")"
+            exit 1
+          fi
+          read -r SN URL < <(python3 -c 'import json,sys; d=json.loads(sys.stdin.read()); print(d.get("sn",""), d.get("buildLogUrl",""))' <<< "$JSON")
+          [[ -n "$SN" ]] || { echo "::error::CNB response missing sn: $JSON"; exit 1; }
+          echo "sn=$SN" >> "$GITHUB_OUTPUT"
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          {
+            echo "### CNB Build Triggered"
+            echo ""
+            echo "- Repo: \`${CNB_BUILD_REPO}\`"
+            echo "- Branch: \`${IN_BRANCH}\` (\`${SRC_SHA}\`)"
+            echo "- Sync ref: \`${SYNC_BRANCH}\`"
+            echo "- Mode / Event: \`${IN_MODE}\` / \`${CNB_EVENT}\`"
+            echo "- SN: \`${SN}\`"
+            [[ -n "$URL" ]] && echo "- Build log: ${URL}"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Triggered CNB build SN=$SN URL=$URL"
+
+      - name: Wait for CNB build completion
+        if: github.event_name == 'workflow_dispatch' && inputs.wait_for_cnb
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          SN: ${{ steps.cnb.outputs.sn }}
+        run: |
+          set -euo pipefail
+          while true; do
+            RESP=$(curl -sS -w "\n%{http_code}" -X GET \
+              "https://api.cnb.cool/${CNB_BUILD_REPO}/-/build/status/${SN}" \
+              -H "Authorization: Bearer ${CNB_TOKEN}" \
+              -H "Accept: application/vnd.cnb.api+json")
+            CODE=$(echo "$RESP" | tail -n 1)
+            JSON=$(echo "$RESP" | sed '$d')
+            if [[ "$CODE" -lt 200 || "$CODE" -ge 300 ]]; then
+              echo "::warning::Status poll HTTP ${CODE}, retrying in 30s"
+              sleep 30
+              continue
+            fi
+            STATUS=$(python3 -c 'import json,sys; print(json.loads(sys.stdin.read()).get("status",""))' <<< "$JSON")
+            echo "$(date -u +%FT%TZ) SN=${SN} status=${STATUS}"
+            case "$STATUS" in
+              success)
+                echo "CNB build succeeded."
+                exit 0
+                ;;
+              pending|running|preparing|queued|"")
+                sleep 30
+                ;;
+              *)
+                echo "::error::CNB build ended with status=${STATUS}"
+                exit 1
+                ;;
+            esac
+          done

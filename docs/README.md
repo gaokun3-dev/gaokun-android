@@ -50,6 +50,7 @@
 | [dev/sensors-ssc-protocol.md](dev/sensors-ssc-protocol.md) | SLPI传感器中枢（SSC）QMI over QRTR与Protobuf协议规格、`hexagonrpcd`文件服务及`ambient_light`流类型约束 |
 | [dev/fingerprint-driver-design.md](dev/fingerprint-driver-design.md) | 侧边指纹（FocalTech `FTE7001`、Goodix `GDIX5125`）：TrustZone QSEECOM TA加载、固定ioctl驱动与用户态HAL的分工，以及实机验证的MCU协议、取图条件与Android集成约束 |
 | [dev/release-checklist.md](dev/release-checklist.md) | 候选版与正式版发布回归测试清单（自动检查 / 核心冒烟 / 按改动触发专项 / 日常观察与按需测量 / 宿主机发版核对） |
+| [dev/cnb-build.md](dev/cnb-build.md) | CNB云构建与去R2化分发：三仓架构、GitHub Actions触发闭环、零重建晋升发布及拆分仓后续切换清单 |
 | [dev/hw/README.md](dev/hw/README.md) | 硬件原始转储：后摄模组EEPROM镜像与[BIOS 2.16解包工具及清单](dev/hw/bios-2.16/README.md) |
 | [dev/fingerprint/README.md](dev/fingerprint/README.md) | 指纹Windows侧专有二进制本地逆向报告目录说明 |
 

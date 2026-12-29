@@ -1,0 +1,62 @@
+# gaokun3 crDroid 17.0 + Linux 7.4 云原生构建流水线
+# 由 GitHub Actions（.github/workflows/cnb-build.yml 与 cnb-publish.yml）通过 API 触发。
+# 如跨仓访问私有仓 gzx7301/gaokun3-blobs 或公开分发仓 gzx7301/gaokun-android-dist 受限，
+# 可在 CNB 密钥仓库配置对应令牌后在各流水线中追加 imports。
+
+"**":
+  # 仅编译 Linux 7.4 内核与 DTB（用于快速验证与环境冒烟）
+  api_trigger_kernel:
+    - runner:
+        tags: cnb:arch:amd64
+        cpus: 16
+      docker:
+        build: .cnb/Dockerfile
+      env:
+        GK3_BUILD_MODE: kernel-only
+      stages:
+        - name: build kernel
+          timeout: 2h
+          script: bash .cnb/scripts/build.sh
+
+  # 低核数预热 / 刷新 /cache/crdroid CoW 源码缓存卷（仅执行 repo init/sync）
+  api_trigger_warmup_repo:
+    - runner:
+        tags: cnb:arch:amd64
+        cpus: 8
+      docker:
+        build: .cnb/Dockerfile
+        volumes:
+          - /cache/crdroid:copy-on-write
+      env:
+        GK3_BUILD_MODE: warmup-repo
+      stages:
+        - name: warmup crdroid repo cache
+          timeout: 4h
+          script: bash .cnb/scripts/build.sh
+
+  # 完整构建（test / candidate）：并行编译内核与同步 crDroid 17.0 源码树
+  api_trigger_build:
+    - runner:
+        tags: cnb:arch:amd64
+        cpus: 64
+      docker:
+        build: .cnb/Dockerfile
+        volumes:
+          - /cache/crdroid:copy-on-write
+          - /cache/ccache:copy-on-write
+      stages:
+        - name: build rom and kernel
+          timeout: 4h
+          script: bash .cnb/scripts/build.sh
+
+  # 零重建晋升发布：将已通过验收的私有候选 Release 发布至公开分发仓
+  api_trigger_publish:
+    - runner:
+        tags: cnb:arch:amd64
+        cpus: 4
+      docker:
+        build: .cnb/Dockerfile
+      stages:
+        - name: publish release
+          timeout: 2h
+          script: bash .cnb/scripts/publish.sh
