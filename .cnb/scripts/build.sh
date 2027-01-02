@@ -3,7 +3,7 @@
 #
 # 支持模式（环境变量 GK3_BUILD_MODE）：
 #   kernel-only   仅编译Linux 7.4内核与DTB，上传至私有仓Release，并做跨仓只读探测
-#   warmup-repo   低核数预热/刷新 /cache/crdroid 节点持久缓存卷（仅执行 repo init/sync）
+#   warmup-repo   低核数预热/刷新.repo快照（仅执行 repo init/sync）
 #   test          并行编译内核 + 同步crDroid 17.0 + 编译ROM，上传测试产物至私有仓Release
 #   canary        并行编译内核 + 同步crDroid 17.0 + 编译非开发ROM，上传OTA/boot.img至公开分发仓Pre-release（滚动保留10个）
 #   candidate     并行编译内核 + 同步crDroid 17.0 + 编译发布构建，经release.sh断言后上传候选Release
@@ -16,6 +16,7 @@
 #   GK3_DEV_BUILD    1=开发构建（仅test模式允许）
 #   GK3_RELEASE_TAG  可选统一Release标签（供GitHub Actions对齐CNB与GitHub两侧tag）
 #   GK3_CANARY_KEEP  Canary公开Release滚动保留数量（默认 10）
+#   GK3_REMOTE_CACHE 1=非开发test构建使用本地REAPI缓存，强制清空out并关闭ccache
 #   GK3_NO_CCACHE    1=禁用ccache
 #   GK3_CCACHE_MAX_SIZE           ccache容量上限（默认 80G）
 #   GK3_CCACHE_UPLOAD_MIN_MISSES  命中已有ccache基线时触发L2重传的最低新增未命中数（默认 200）
@@ -84,20 +85,20 @@ exec > >(tee -a "$LOG") 2>&1
 
 die() { echo "错误：$*" >&2; exit 1; }
 
+REMOTE_CACHE=${GK3_REMOTE_CACHE:-0}
+if [ "$REMOTE_CACHE" = 1 ]; then
+    [ "$MODE" = test ] && [ "$DEV_BUILD" = 0 ] || die "REAPI缓存仅允许非开发test构建使用"
+    NO_CCACHE=1
+    CLEAN_OUT=1
+fi
+
 echo "=== CNB build environment diagnostics ==="
-echo "mode=$MODE target_repo=$TARGET_REPO branch=$SRC_BRANCH sha=$SRC_SHA version=${GK3_VER:-<unset>} dev_build=$DEV_BUILD no_ccache=$NO_CCACHE ccache_max_size=$CCACHE_MAX_SIZE clean_out=$CLEAN_OUT repo_cache_tag=$REPO_CACHE_TAG pack_only=$PACK_ONLY require_repo_cache=$REQUIRE_REPO_CACHE"
+echo "mode=$MODE target_repo=$TARGET_REPO branch=$SRC_BRANCH sha=$SRC_SHA version=${GK3_VER:-<unset>} dev_build=$DEV_BUILD remote_cache=$REMOTE_CACHE no_ccache=$NO_CCACHE ccache_max_size=$CCACHE_MAX_SIZE clean_out=$CLEAN_OUT repo_cache_tag=$REPO_CACHE_TAG pack_only=$PACK_ONLY require_repo_cache=$REQUIRE_REPO_CACHE"
 uname -a
 echo "nproc=$(nproc)"
 free -h || true
 df -h
 echo "workdir=$W"
-for d in /cache /cache/crdroid /cache/ccache; do
-    if [ -d "$d" ]; then
-        echo "cache_dir $d: exists ($(du -sh "$d" 2>/dev/null | cut -f1 || echo '?'))"
-    else
-        echo "cache_dir $d: absent"
-    fi
-done
 echo "========================================="
 
 case "$MODE" in
@@ -186,16 +187,7 @@ EOF
 fi
 
 # ------------------------------ warmup-repo / test / candidate ------------------------------
-# 使用CNB 512 GiB read-write 节点持久卷直接承载源码树与out/（避免软链.repo或out导致repo/Siso/sbox相对路径错位，且省去CoW合并耗时）。
-# canary/test模式下保留$SRC/out供节点持久卷增量编译（实测源码139G+out约116G-150G+ccache上限80G<=369G < 512G），
-# 结束时仅清理体积庞大的打包zip与target_files中间包；candidate模式或GK3_CLEAN_OUT=1时强制清空$SRC/out。
-if [ -d /cache/crdroid ] && [ -w /cache/crdroid ]; then
-    SRC=/cache/crdroid
-    echo "source cache: using persistent volume $SRC"
-else
-    SRC=$W/crdroid
-    echo "source cache: /cache/crdroid unavailable, using $SRC"
-fi
+SRC=$W/crdroid
 export OUT_DIR=out
 K=$W/kernel
 ART=$W/artifacts
@@ -408,9 +400,9 @@ restore_repo_cache() {
     return 0
 }
 
-# 3. 仅打包模式（用于抢救已预热节点上的 /cache/crdroid/.repo）
+# 3. 仅打包模式（用于抢救已预热节点上的 $SRC/.repo）
 if [ "$MODE" = "warmup-repo" ] && [ "$PACK_ONLY" = "1" ]; then
-    [ -d "$SRC/.repo/projects" ] || die "GK3_PACK_ONLY=1 但本地 /cache/crdroid/.repo 不存在（未命中预热节点）"
+    [ -d "$SRC/.repo/projects" ] || die "GK3_PACK_ONLY=1 但本地 $SRC/.repo 不存在（未命中预热节点）"
     pack_and_upload_repo_cache || die "warmup-repo pack-only 上传失败"
     echo "=== done: warmup-repo pack-only ($TARGET_REPO@$REPO_CACHE_TAG) ==="
     exit 0
@@ -545,7 +537,7 @@ echo "repo sync done; .repo size: $(du -sh .repo 2>/dev/null | cut -f1 || echo '
 
 if [ "$MODE" = "warmup-repo" ]; then
     pack_and_upload_repo_cache || die "warmup-repo L2缓存上传失败"
-    echo "=== done: warmup-repo (/cache/crdroid persisted via read-write + $TARGET_REPO@$REPO_CACHE_TAG) ==="
+    echo "=== done: warmup-repo ($TARGET_REPO@$REPO_CACHE_TAG) ==="
     exit 0
 fi
 
@@ -606,197 +598,198 @@ for i in 1 2 3; do
 done
 [ "$prep_ok" = 1 ] || die "prepare-tree.sh 连续失败3次"
 
-# 打包并上传L2跨节点ccache缓存（不可变快照分卷；任一环节失败绝不上传完成清单）
-pack_and_upload_ccache_cache() {
-    local ccd=$1
-    [ -d "$ccd" ] || return 0
+# 打包并上传L2跨节点编译缓存（不可变快照分卷；任一环节失败绝不上传完成清单）
+upload_build_cache() {
+    local cache_dir=$1 kind=$2 tag=$3
+    [ -d "$cache_dir" ] || return 1
     local mb avail_mb
-    mb=$(du -sm "$ccd" 2>/dev/null | cut -f1 || echo 0)
-    if [ "${mb:-0}" -lt 100 ]; then
-        echo "ccache L2 upload skipped (size=${mb}MB < 100MB)"
+    mb=$(du -sm "$cache_dir" 2>/dev/null | cut -f1 || echo 0)
+    if [ "$kind" = ccache ] && [ "${mb:-0}" -lt 100 ]; then
+        echo "$kind L2 upload skipped (size=${mb}MB < 100MB)"
         return 0
     fi
     avail_mb=$(df -Pm "$W" 2>/dev/null | awk 'NR==2 {print $4}' || echo 0)
     if [ "${avail_mb:-0}" -lt $(( ${mb:-0} + 4096 )) ]; then
-        echo "警告：$W 可用空间（${avail_mb}MB）不足以打包 ccache（${mb}MB+4096MB余量），跳过L2上传" >&2
+        echo "警告：$W 可用空间（${avail_mb}MB）不足以打包 $kind（${mb}MB+4096MB余量），跳过L2上传" >&2
         return 1
     fi
-    local pack_dir=$W/ccache-pack
+    local pack_dir=$W/$kind-pack
     local t0 part_count snap prefix prev_flag=()
     rm -rf "$pack_dir"
     mkdir -p "$pack_dir"
     snap="${STAMP}-${SHORT_SHA}-$$"
-    prefix="ccache-17.0-${snap}.tar.zst"
-    echo "=== stage: pack and upload L2 ccache cache ($TARGET_REPO@$CCACHE_CACHE_TAG, ${mb}MB, snap=$snap) ==="
+    prefix="$kind-17.0-${snap}.tar.zst"
+    echo "=== stage: pack and upload L2 $kind cache ($TARGET_REPO@$tag, ${mb}MB, snap=$snap) ==="
     t0=$(date +%s)
-    if ! ( tar -cf - -C "$ccd" . \
+    if ! ( tar -cf - -C "$cache_dir" . \
         | zstd -T0 -1 \
         | split -b 2000m -d -a 3 - "$pack_dir/${prefix}." ); then
-        echo "错误：ccache 打包压缩失败" >&2
+        echo "错误：$kind 打包压缩失败" >&2
         rm -rf "$pack_dir"
         return 1
     fi
-    if ! ( cd "$pack_dir" && sha256sum "${prefix}".* > ccache-17.0.sha256 ); then
-        echo "错误：生成 ccache sha256清单失败" >&2
+    if ! ( cd "$pack_dir" && sha256sum "${prefix}".* > "$kind-17.0.sha256" ); then
+        echo "错误：生成 $kind sha256清单失败" >&2
         rm -rf "$pack_dir"
         return 1
     fi
-    part_count=$(wc -l < "$pack_dir/ccache-17.0.sha256" | tr -d ' ')
-    [ "${part_count:-0}" -gt 0 ] || { echo "错误：ccache 分卷数为0" >&2; rm -rf "$pack_dir"; return 1; }
-    echo "ccache packed $part_count part(s) in $(( $(date +%s) - t0 ))s"
+    part_count=$(wc -l < "$pack_dir/$kind-17.0.sha256" | tr -d ' ')
+    [ "${part_count:-0}" -gt 0 ] || { echo "错误：$kind 分卷数为0" >&2; rm -rf "$pack_dir"; return 1; }
+    echo "$kind packed $part_count part(s) in $(( $(date +%s) - t0 ))s"
 
-    cat > "$W/ccache-release-body.md" <<EOF
-Cross-node \`ccache\` archive cache for \`crdroid 17.0\` (\`gaokun3\`).
+    cat > "$W/$kind-release-body.md" <<EOF
+Cross-node \`$kind\` archive cache for \`crdroid 17.0\` (\`gaokun3\`).
 
 - Source branch: \`${SRC_BRANCH}\`
 - Source commit: \`${SRC_SHA}\`
 - Snapshot: \`${snap}\`
-- Raw \`ccache\` size: \`${mb} MB\`
+- Raw \`$kind\` size: \`${mb} MB\`
 - Archive parts: \`${part_count}\` (\`2000m\` each, \`zstd -T0 -1\`)
 - Build URL: ${CNB_BUILD_WEB_URL:-N/A}
 EOF
 
     if ! python3 -I "$REPO/scripts/cnb-release.py" ensure-release \
         --repo "$TARGET_REPO" \
-        --tag "$CCACHE_CACHE_TAG" \
+        --tag "$tag" \
         --target "$SRC_SHA" \
-        --name "crDroid 17.0 ccache cache" \
-        --body-file "$W/ccache-release-body.md" \
+        --name "crDroid 17.0 $kind cache" \
+        --body-file "$W/$kind-release-body.md" \
         --prerelease \
         --make-latest false >/dev/null; then
-        echo "错误：ensure-release $CCACHE_CACHE_TAG 失败" >&2
+        echo "错误：ensure-release $tag 失败" >&2
         rm -rf "$pack_dir"
         return 1
     fi
 
     if python3 -I "$REPO/scripts/cnb-release.py" download \
         --repo "$TARGET_REPO" \
-        --tag "$CCACHE_CACHE_TAG" \
+        --tag "$tag" \
         --out "$pack_dir/prev" \
-        ccache-17.0.sha256 >/dev/null 2>&1 \
-        && [ -f "$pack_dir/prev/ccache-17.0.sha256" ]; then
-        prev_flag=(--keep-manifest "$pack_dir/prev/ccache-17.0.sha256")
+        "$kind-17.0.sha256" >/dev/null 2>&1 \
+        && [ -f "$pack_dir/prev/$kind-17.0.sha256" ]; then
+        prev_flag=(--keep-manifest "$pack_dir/prev/$kind-17.0.sha256")
     fi
 
     t0=$(date +%s)
     if ! python3 -I "$REPO/scripts/cnb-release.py" upload \
         --repo "$TARGET_REPO" \
-        --tag "$CCACHE_CACHE_TAG" \
+        --tag "$tag" \
         --ttl 0 \
         --jobs 4 \
         "$pack_dir/${prefix}".*; then
-        echo "错误：ccache 不可变分卷上传失败，拒绝更新完成清单" >&2
+        echo "错误：$kind 不可变分卷上传失败，拒绝更新完成清单" >&2
         rm -rf "$pack_dir"
         return 1
     fi
 
     if ! python3 -I "$REPO/scripts/cnb-release.py" upload \
         --repo "$TARGET_REPO" \
-        --tag "$CCACHE_CACHE_TAG" \
+        --tag "$tag" \
         --ttl 0 \
         --overwrite \
-        "$pack_dir/ccache-17.0.sha256"; then
-        echo "错误：ccache sha256清单上传失败" >&2
+        "$pack_dir/$kind-17.0.sha256"; then
+        echo "错误：$kind sha256清单上传失败" >&2
         rm -rf "$pack_dir"
         return 1
     fi
 
-    echo "ccache uploaded $part_count part(s) + manifest in $(( $(date +%s) - t0 ))s"
+    echo "$kind uploaded $part_count part(s) + manifest in $(( $(date +%s) - t0 ))s"
     python3 -I "$REPO/scripts/cnb-release.py" prune-assets \
         --repo "$TARGET_REPO" \
-        --tag "$CCACHE_CACHE_TAG" \
-        --prefix "ccache-17.0-" \
-        --keep-manifest "$pack_dir/ccache-17.0.sha256" \
+        --tag "$tag" \
+        --prefix "$kind-17.0-" \
+        --keep-manifest "$pack_dir/$kind-17.0.sha256" \
         "${prev_flag[@]}" \
-        --go || echo "警告：清理旧ccache快照分卷失败，不影响当前快照"
-    python3 -I "$REPO/scripts/cnb-release.py" prune-assets \
-        --repo "$TARGET_REPO" \
-        --tag "$CCACHE_CACHE_TAG" \
-        --prefix "ccache-17.0.tar.zst." \
-        --keep-manifest "$pack_dir/ccache-17.0.sha256" \
-        "${prev_flag[@]}" \
-        --go || true
+        --go || echo "警告：清理旧${kind}快照分卷失败，不影响当前快照"
+    if [ "$kind" = ccache ]; then
+        python3 -I "$REPO/scripts/cnb-release.py" prune-assets \
+            --repo "$TARGET_REPO" \
+            --tag "$tag" \
+            --prefix "ccache-17.0.tar.zst." \
+            --keep-manifest "$pack_dir/ccache-17.0.sha256" \
+            "${prev_flag[@]}" \
+            --go || true
+    fi
     rm -rf "$pack_dir"
 }
 
-# L1 ccache未命中时尝试从L2跨节点Release恢复（非致命），并独立探测L2快照是否有效
-restore_ccache_cache() {
-    local ccd=$1
+# 复用本地ccache时仍需探测远端是否已有基线。
+restore_build_cache() {
+    local cache_dir=$1 kind=$2 tag=$3
     local mb probe_dir
-    mb=$(du -sm "$ccd" 2>/dev/null | cut -f1 || echo 0)
-    if [ "${mb:-0}" -ge 100 ]; then
-        echo "ccache L1 cache hit: $ccd (${mb}MB)"
+    mb=$(du -sm "$cache_dir" 2>/dev/null | cut -f1 || echo 0)
+    if [ "$kind" = ccache ] && [ "${mb:-0}" -ge 100 ]; then
+        echo "ccache L1 cache hit: $cache_dir (${mb}MB)"
         probe_dir=$W/ccache-probe
         rm -rf "$probe_dir"
         mkdir -p "$probe_dir"
         if python3 -I "$REPO/scripts/cnb-release.py" download \
             --repo "$TARGET_REPO" \
-            --tag "$CCACHE_CACHE_TAG" \
+            --tag "$tag" \
             --out "$probe_dir" \
             ccache-17.0.sha256 >/dev/null 2>&1 \
             && [ -s "$probe_dir/ccache-17.0.sha256" ]; then
-            CCACHE_L2_EXISTS=1
+            CACHE_RESTORED=1
         else
             echo "ccache L2 manifest missing/unreachable; will seed L2 after build"
         fi
         rm -rf "$probe_dir"
         return 0
     fi
-    local dl_dir=$W/ccache-dl
+    local dl_dir=$W/$kind-dl
     local t0
     local -a parts=()
     rm -rf "$dl_dir"
     mkdir -p "$dl_dir"
-    echo "=== stage: restore L2 ccache cache ($TARGET_REPO@$CCACHE_CACHE_TAG) ==="
+    echo "=== stage: restore L2 $kind cache ($TARGET_REPO@$tag) ==="
     if ! python3 -I "$REPO/scripts/cnb-release.py" download \
         --repo "$TARGET_REPO" \
-        --tag "$CCACHE_CACHE_TAG" \
+        --tag "$tag" \
         --out "$dl_dir" \
-        ccache-17.0.sha256; then
+        "$kind-17.0.sha256"; then
         rm -rf "$dl_dir"
-        echo "ccache L2 cache unavailable; starting cold"
+        echo "$kind L2 cache unavailable; starting cold"
         return 0
     fi
-    mapfile -t parts < <(awk '{print $2}' "$dl_dir/ccache-17.0.sha256")
+    mapfile -t parts < <(awk '{print $2}' "$dl_dir/$kind-17.0.sha256")
     if [ "${#parts[@]}" -eq 0 ]; then
         rm -rf "$dl_dir"
-        echo "ccache L2 manifest empty; starting cold"
-        return 0
+        echo "错误：${kind}缓存清单为空" >&2
+        return 1
     fi
     t0=$(date +%s)
     if python3 -I "$REPO/scripts/cnb-release.py" download \
         --repo "$TARGET_REPO" \
-        --tag "$CCACHE_CACHE_TAG" \
+        --tag "$tag" \
         --out "$dl_dir" \
         --jobs 6 \
         "${parts[@]}" \
-        && ( cd "$dl_dir" && sha256sum -c ccache-17.0.sha256 ) \
-        && ( cd "$dl_dir" && cat "${parts[@]}" | zstd -d -T0 | tar -xf - -C "$ccd" ); then
-        echo "ccache restored ($(du -sh "$ccd" 2>/dev/null | cut -f1 || echo '?')) in $(( $(date +%s) - t0 ))s"
-        CCACHE_L2_EXISTS=1
+        && ( cd "$dl_dir" && sha256sum -c "$kind-17.0.sha256" ) \
+        && ( cd "$dl_dir" && cat "${parts[@]}" | zstd -d -T0 | tar -xf - -C "$cache_dir" ); then
+        echo "$kind restored ($(du -sh "$cache_dir" 2>/dev/null | cut -f1 || echo '?')) in $(( $(date +%s) - t0 ))s"
+        CACHE_RESTORED=1
     else
-        echo "ccache L2 restore failed; continuing cold"
+        rm -rf "$dl_dir"
+        echo "错误：${kind}快照恢复失败" >&2
+        return 1
     fi
     rm -rf "$dl_dir"
 }
 
-# 7. 先恢复/配置 ccache（计入共享 512G 卷占用），再管理真实 $SRC/out 目录（禁止软链）
+# 7. 先恢复/配置 ccache，再管理真实 $SRC/out 目录（禁止软链）
 echo "=== stage: build ROM ($MODE) ==="
 CCD=""
-CCACHE_L2_EXISTS=0
+CACHE_RESTORED=0
 if [ "$NO_CCACHE" != "1" ]; then
-    CCD=/cache/ccache
-    if [ ! -d "$CCD" ] || [ ! -w "$CCD" ]; then
-        CCD=$W/ccache
-    fi
+    CCD=$W/ccache
     mkdir -p "$CCD"
-    restore_ccache_cache "$CCD" || true
+    restore_build_cache "$CCD" ccache "$CCACHE_CACHE_TAG" || true
     export USE_CCACHE=1
     export CCACHE_EXEC=$(command -v ccache)
     export CCACHE_DIR=$CCD
     ccache -o compression=true -o direct_mode=false -M "$CCACHE_MAX_SIZE" >/dev/null
     ccache -z >/dev/null
-    echo "ccache dir=$CCD max=$CCACHE_MAX_SIZE direct_mode=false l2_exists=$CCACHE_L2_EXISTS"
+    echo "ccache dir=$CCD max=$CCACHE_MAX_SIZE direct_mode=false l2_exists=$CACHE_RESTORED"
 fi
 
 [ -L "$SRC/out" ] && rm -f "$SRC/out"
@@ -839,6 +832,14 @@ if [ -n "$GK3_VER" ]; then
 fi
 echo "BUILD_NUMBER=$BUILD_NUMBER GK3_VERSION=${GK3_VERSION:-<unset>} GAOKUN3_DEV_BUILD=${GAOKUN3_DEV_BUILD:-0}"
 
+NPROC=$(nproc)
+BUILD_JOBS=${GK3_BUILD_JOBS:-$((NPROC > 48 ? 48 : NPROC))}
+echo "build_jobs=$BUILD_JOBS (nproc=$NPROC)"
+if [ "$REMOTE_CACHE" = 1 ]; then
+    source "$REPO/.cnb/scripts/remote-cache.sh"
+    start_remote_cache
+fi
+
 set +eu
 # shellcheck disable=SC1091
 source build/envsetup.sh >/dev/null
@@ -859,19 +860,10 @@ rm -f "$OUT/vendor/build.prop"
 ) &
 PROG_PID=$!
 
-NPROC=$(nproc)
-if [ -n "${GK3_BUILD_JOBS:-}" ]; then
-    BUILD_JOBS=$GK3_BUILD_JOBS
-elif [ "$NPROC" -gt 48 ]; then
-    # 64核/128GiB且无Swap，默认封顶-j48避免Java/metalava/r8并发峰值触发OOM
-    BUILD_JOBS=48
-else
-    BUILD_JOBS=$NPROC
-fi
-echo "build_jobs=$BUILD_JOBS (nproc=$NPROC)"
-
+M_START=$SECONDS
 m -j"$BUILD_JOBS" bacon superimage > "$W/m.log" 2>&1
 mrc=$?
+echo "m elapsed=$((SECONDS - M_START))s rc=$mrc"
 kill "$PROG_PID" 2>/dev/null || true
 wait "$PROG_PID" 2>/dev/null || true
 tail -n 30 "$W/m.log"
@@ -904,21 +896,24 @@ if [ "$NO_CCACHE" != "1" ]; then
 fi
 df -h
 set -eu
+if [ "$REMOTE_CACHE" = 1 ]; then
+    finish_remote_cache "$mrc"
+fi
 # 无论m成功或失败，当尚无远端L2基线、强制指定或本轮新增未命中达到阈值时，尽力刷新L2跨节点缓存；
-# 小幅增量构建跳过L2整包重传（L1节点持久卷已原生保留本轮新增缓存），避免大容量ccache拖慢发布。
+# 小幅增量构建跳过L2整包重传，避免大容量ccache拖慢发布。
 if [ "$NO_CCACHE" != "1" ] && [ -n "$CCD" ]; then
     need_ccache_upload=0
-    if [ "$FORCE_CCACHE_UPLOAD" = "1" ] || [ "$CCACHE_L2_EXISTS" != "1" ]; then
+    if [ "$FORCE_CCACHE_UPLOAD" = "1" ] || [ "$CACHE_RESTORED" != "1" ]; then
         need_ccache_upload=1
     elif [[ "$CCACHE_MISSES" =~ ^[0-9]+$ ]] && [ "$CCACHE_MISSES" -ge "$CCACHE_UPLOAD_MIN_MISSES" ]; then
         need_ccache_upload=1
     fi
     if [ "$need_ccache_upload" = "1" ]; then
-        if ! pack_and_upload_ccache_cache "$CCD"; then
+        if ! upload_build_cache "$CCD" ccache "$CCACHE_CACHE_TAG"; then
             echo "警告：L2 ccache上传失败，不影响构建主流程"
         fi
     else
-        echo "ccache L2 upload skipped (l2_exists=$CCACHE_L2_EXISTS misses=${CCACHE_MISSES:-unknown} < threshold=$CCACHE_UPLOAD_MIN_MISSES; L1 volume retained)"
+        echo "ccache L2 upload skipped (l2_exists=$CACHE_RESTORED misses=${CCACHE_MISSES:-unknown} < threshold=$CCACHE_UPLOAD_MIN_MISSES)"
     fi
 fi
 [ "$mrc" -eq 0 ] || die "m bacon superimage 失败（rc=$mrc）"
@@ -931,49 +926,7 @@ BUILD_UTC=$(sed -n 's/^ro\.build\.date\.utc=//p' "$OUT/system/build.prop" | head
 [ -n "$BUILD_UTC" ] || die "未读到 ro.build.date.utc"
 SPL=$(sed -n 's/^ro\.build\.version\.security_patch=//p' "$OUT/system/build.prop" | head -n 1 || true)
 
-if [ "$MODE" = "candidate" ]; then
-    STAGE_DIR=$W/candidate
-    mkdir -p "$STAGE_DIR"
-    GK3_STAGE_DIR="$STAGE_DIR" \
-    GK3_REPO="$REPO" \
-    GK3_KTREE="$K/linux" \
-    ANDROID_BUILD_TOP="$SRC" \
-    OUT="$OUT" \
-    GK3_VERSION="$GK3_VER" \
-    bash "$REPO/scripts/release.sh" --no-build --dry-run
-
-    (
-        cd "$STAGE_DIR"
-        sha256sum -c install-artifacts.sha256
-        zstd -t super.img.zst
-    )
-    cp "$OUT/system/build.prop" "$STAGE_DIR/system-build.prop"
-    cp "$OUT/vendor/build.prop" "$STAGE_DIR/vendor-build.prop"
-    cp "$LOG" "$STAGE_DIR/build.log"
-    ( cd "$STAGE_DIR" && sha256sum -- * > SHA256SUMS )
-
-    TAG="candidate-v${GK3_VER}-${BUILD_UTC}"
-    TTL=0
-    cat > "$W/release-body.md" <<EOF
-CNB candidate release for \`gaokun3\` (awaiting hardware acceptance).
-
-- Version: \`${GK3_VER}\`
-- Build stamp (\`ro.build.date.utc\`): \`${BUILD_UTC}\`
-- Security patch: \`${SPL:-unknown}\`
-- Source branch: \`${SRC_BRANCH}\`
-- Source commit: \`${SRC_SHA}\`
-- Build URL: ${CNB_BUILD_WEB_URL:-N/A}
-
-Before publishing via \`cnb-publish.yml\`, upload the passing A-tier report from \`scripts/accept.sh --stamp ${BUILD_UTC}\` to this release as \`accept-report.txt\`.
-EOF
-    UPLOAD_DIR=$STAGE_DIR
-    UPLOAD_REPO=$TARGET_REPO
-    UPLOAD_TARGET=$SRC_SHA
-    RELEASE_TITLE="candidate v${GK3_VER} (${BUILD_UTC})"
-elif [ "$MODE" = "canary" ]; then
-    TAG=${RELEASE_TAG:-canary-${STAMP}-${SHORT_SHA}}
-    [[ "$TAG" =~ ^canary-[0-9]{8}-[0-9]{4}-[0-9a-f]{8}$ ]] || die "canary模式标签不合法：$TAG（须匹配 canary-YYYYMMDD-HHMM-<8位sha>）"
-
+if [ "$MODE" = "canary" ] || [ "$REMOTE_CACHE" = 1 ]; then
     echo "=== stage: canary safety & artifact assertions ==="
     [ -f "$OUT/gaokun3.json" ] && [ -f "$OUT/boot.img" ] || die "缺少 gaokun3.json 或 boot.img"
     JTS=$(python3 -I - "$OUT/gaokun3.json" <<'PY'
@@ -1072,6 +1025,54 @@ assert sha(open(s1_vendor_p, "rb").read()) == sha(open(s1_p, "rb").read()), \
     "vendor gk3boot-stage1.efi mismatch with prebuilt-gk3boot"
 print("canary boot.img kernel/dtb/gk3boot verification passed")
 PY
+
+fi
+if [ "$REMOTE_CACHE" = 1 ]; then
+    publish_remote_cache
+fi
+
+if [ "$MODE" = "candidate" ]; then
+    STAGE_DIR=$W/candidate
+    mkdir -p "$STAGE_DIR"
+    GK3_STAGE_DIR="$STAGE_DIR" \
+    GK3_REPO="$REPO" \
+    GK3_KTREE="$K/linux" \
+    ANDROID_BUILD_TOP="$SRC" \
+    OUT="$OUT" \
+    GK3_VERSION="$GK3_VER" \
+    bash "$REPO/scripts/release.sh" --no-build --dry-run
+
+    (
+        cd "$STAGE_DIR"
+        sha256sum -c install-artifacts.sha256
+        zstd -t super.img.zst
+    )
+    cp "$OUT/system/build.prop" "$STAGE_DIR/system-build.prop"
+    cp "$OUT/vendor/build.prop" "$STAGE_DIR/vendor-build.prop"
+    cp "$LOG" "$STAGE_DIR/build.log"
+    ( cd "$STAGE_DIR" && sha256sum -- * > SHA256SUMS )
+
+    TAG="candidate-v${GK3_VER}-${BUILD_UTC}"
+    TTL=0
+    cat > "$W/release-body.md" <<EOF
+CNB candidate release for \`gaokun3\` (awaiting hardware acceptance).
+
+- Version: \`${GK3_VER}\`
+- Build stamp (\`ro.build.date.utc\`): \`${BUILD_UTC}\`
+- Security patch: \`${SPL:-unknown}\`
+- Source branch: \`${SRC_BRANCH}\`
+- Source commit: \`${SRC_SHA}\`
+- Build URL: ${CNB_BUILD_WEB_URL:-N/A}
+
+Before publishing via \`cnb-publish.yml\`, upload the passing A-tier report from \`scripts/accept.sh --stamp ${BUILD_UTC}\` to this release as \`accept-report.txt\`.
+EOF
+    UPLOAD_DIR=$STAGE_DIR
+    UPLOAD_REPO=$TARGET_REPO
+    UPLOAD_TARGET=$SRC_SHA
+    RELEASE_TITLE="candidate v${GK3_VER} (${BUILD_UTC})"
+elif [ "$MODE" = "canary" ]; then
+    TAG=${RELEASE_TAG:-canary-${STAMP}-${SHORT_SHA}}
+    [[ "$TAG" =~ ^canary-[0-9]{8}-[0-9]{4}-[0-9a-f]{8}$ ]] || die "canary模式标签不合法：$TAG（须匹配 canary-YYYYMMDD-HHMM-<8位sha>）"
 
     K_REL=$(grep '^KERNEL_RELEASE=' "$K/kernel.log" | tail -n 1 | cut -d= -f2- || true)
     K_SRC=$(grep '^KERNEL_SOURCE=' "$K/kernel.log" | tail -n 1 | cut -d= -f2- || true)
@@ -1176,6 +1177,6 @@ if [ "$MODE" = "canary" ]; then
 fi
 
 echo "=== done: $MODE $TAG (build_utc=$BUILD_UTC) ==="
-# 保留$SRC/out供节点持久卷增量编译复用，仅清理体积庞大的打包zip与target_files_intermediates以控制卷占用
+# 清理打包临时文件。
 rm -f "$OUT"/crDroidAndroid-*.zip "$OUT"/crDroidAndroid-*.zip.sha256sum
 rm -rf "$OUT/obj/PACKAGING/target_files_intermediates"

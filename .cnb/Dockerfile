@@ -1,5 +1,9 @@
 # gaokun3 crDroid 17.0 + Linux 7.4 CNB构建镜像
 # 依赖与工具链版本与 gaokun3-dev/crdroid-test-builds 保持一致。
+FROM golang:1.26.12 AS cache-builder
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go install -trimpath -ldflags='-s -w -buildid=' github.com/buchgr/bazel-remote/v2@v2.6.4 \
+    && echo "be71e4fea5d443730bfb16b51a0fc28eff64bb15318b13087df40f0d111992b8  /go/bin/bazel-remote" | sha256sum -c -
+
 FROM ubuntu:24.04
 
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -55,3 +59,5 @@ RUN git config --global user.name "gaokun-android-ci" \
     && git config --global color.ui false \
     && git config --global advice.detachedHead false \
     && git lfs install --skip-repo
+
+COPY --from=cache-builder /go/bin/bazel-remote /usr/local/bin/bazel-remote
