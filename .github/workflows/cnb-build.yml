@@ -42,6 +42,10 @@ on:
         required: false
         type: boolean
         default: false
+      remote_cache:
+        description: Test bazel-remote with clean out/ and ccache disabled (non-dev test only)
+        type: boolean
+        default: false
       clean_out:
         description: Force clean out/ directory instead of incremental build
         required: false
@@ -57,7 +61,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: cnb-build-${{ github.event_name == 'push' && github.ref_name || inputs.branch }}-${{ github.event_name == 'push' && 'canary' || inputs.mode }}
+  group: cnb-build-${{ inputs.remote_cache && 'rbe' || github.event_name == 'push' && github.ref_name || inputs.branch }}-${{ github.event_name == 'push' && 'canary' || inputs.mode }}
   cancel-in-progress: false
 
 env:
@@ -80,6 +84,7 @@ jobs:
           IN_MODE: ${{ inputs.mode }}
           IN_VERSION: ${{ inputs.version }}
           IN_DEV: ${{ inputs.dev_build }}
+          IN_REMOTE_CACHE: ${{ inputs.remote_cache }}
           IN_NO_CCACHE: ${{ inputs.no_ccache }}
           IN_CLEAN_OUT: ${{ inputs.clean_out }}
           IN_WAIT: ${{ inputs.wait_for_cnb }}
@@ -119,6 +124,15 @@ jobs:
             WAIT_CNB="true"
           elif [[ -n "$VERSION" ]]; then
             [[ "$VERSION" =~ ^[A-Za-z0-9._+-]+$ ]] || { echo "::error::invalid version: $VERSION"; exit 1; }
+          fi
+
+          if [[ "$IN_REMOTE_CACHE" == true ]]; then
+            if [[ "$MODE" != test || "$DEV_BUILD" == true ]]; then
+              echo "::error::remote_cache requires a non-dev test build"
+              exit 1
+            fi
+            # 不同测试分支共用同一份快照，持有并发锁直到CNB完成上传和清理。
+            WAIT_CNB=true
           fi
 
           if [[ "$MODE" == "kernel-only" ]]; then
@@ -188,6 +202,7 @@ jobs:
           IN_MODE: ${{ steps.meta.outputs.mode }}
           IN_VERSION: ${{ steps.meta.outputs.version }}
           IN_DEV: ${{ steps.meta.outputs.dev_build }}
+          IN_REMOTE_CACHE: ${{ inputs.remote_cache }}
           IN_NO_CCACHE: ${{ steps.meta.outputs.no_ccache }}
           IN_CLEAN_OUT: ${{ steps.meta.outputs.clean_out }}
           SRC_SHA: ${{ steps.meta.outputs.sha }}
@@ -200,13 +215,14 @@ jobs:
           NOCC_FLAG=$([[ "$IN_NO_CCACHE" == "true" ]] && echo 1 || echo 0)
           CLEAN_OUT_FLAG=$([[ "$IN_CLEAN_OUT" == "true" ]] && echo 1 || echo 0)
           BODY=$(python3 - "$SYNC_BRANCH" "$SRC_SHA" "$CNB_EVENT" "$IN_MODE" "$IN_BRANCH" "$IN_VERSION" "$DEV_FLAG" "$NOCC_FLAG" "$CLEAN_OUT_FLAG" "$RELEASE_TAG" "$CANARY_KEEP" "$CNB_DIST_REPO" <<'PY'
-          import json, sys
+          import json, os, sys
           sync_branch, sha, event, mode, branch, version, dev_flag, nocc_flag, clean_out_flag, release_tag, canary_keep, dist_repo = sys.argv[1:]
           env = {
               "GK3_BUILD_MODE": mode,
               "GK3_SRC_BRANCH": branch,
               "GK3_SRC_SHA": sha,
               "GK3_DEV_BUILD": dev_flag,
+              "GK3_REMOTE_CACHE": "1" if os.environ["IN_REMOTE_CACHE"] == "true" else "0",
               "GK3_NO_CCACHE": nocc_flag,
               "GK3_CLEAN_OUT": clean_out_flag,
               "GK3_DIST_REPO": dist_repo,
