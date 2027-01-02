@@ -3,7 +3,7 @@
 #
 # 支持模式（环境变量 GK3_BUILD_MODE）：
 #   kernel-only   仅编译Linux 7.4内核与DTB，上传至私有仓Release，并做跨仓只读探测
-#   warmup-repo   低核数预热/刷新 /cache/crdroid CoW缓存卷（仅执行 repo init/sync）
+#   warmup-repo   低核数预热/刷新 /cache/crdroid 节点持久缓存卷（仅执行 repo init/sync）
 #   test          并行编译内核 + 同步crDroid 17.0 + 编译ROM，上传测试产物至私有仓Release
 #   canary        并行编译内核 + 同步crDroid 17.0 + 编译非开发ROM，上传OTA/boot.img至公开分发仓Pre-release（滚动保留10个）
 #   candidate     并行编译内核 + 同步crDroid 17.0 + 编译发布构建，经release.sh断言后上传候选Release
@@ -186,12 +186,12 @@ EOF
 fi
 
 # ------------------------------ warmup-repo / test / candidate ------------------------------
-# 使用CNB 512 GiB CoW缓存卷直接承载源码树与out/（避免软链.repo或out导致repo/Siso/sbox相对路径错位）。
-# canary/test模式下保留$SRC/out供CoW持久化增量编译（实测源码139G+out约116G-150G+ccache上限80G<=369G < 512G），
+# 使用CNB 512 GiB read-write 节点持久卷直接承载源码树与out/（避免软链.repo或out导致repo/Siso/sbox相对路径错位，且省去CoW合并耗时）。
+# canary/test模式下保留$SRC/out供节点持久卷增量编译（实测源码139G+out约116G-150G+ccache上限80G<=369G < 512G），
 # 结束时仅清理体积庞大的打包zip与target_files中间包；candidate模式或GK3_CLEAN_OUT=1时强制清空$SRC/out。
 if [ -d /cache/crdroid ] && [ -w /cache/crdroid ]; then
     SRC=/cache/crdroid
-    echo "source cache: using CoW volume $SRC"
+    echo "source cache: using persistent volume $SRC"
 else
     SRC=$W/crdroid
     echo "source cache: /cache/crdroid unavailable, using $SRC"
@@ -352,7 +352,7 @@ restore_repo_cache() {
     local tmp_repo=$SRC/.repo.restoring.$$
     local t0
     local -a parts=()
-    rm -rf "$dl_dir" "$tmp_repo"
+    rm -rf "$dl_dir" "$SRC"/.repo.restoring.*
     mkdir -p "$dl_dir" "$tmp_repo"
     echo "=== stage: restore L2 .repo cache ($TARGET_REPO@$REPO_CACHE_TAG) ==="
     if ! python3 -I "$REPO/scripts/cnb-release.py" download \
@@ -545,7 +545,7 @@ echo "repo sync done; .repo size: $(du -sh .repo 2>/dev/null | cut -f1 || echo '
 
 if [ "$MODE" = "warmup-repo" ]; then
     pack_and_upload_repo_cache || die "warmup-repo L2缓存上传失败"
-    echo "=== done: warmup-repo (/cache/crdroid persisted via CoW + $TARGET_REPO@$REPO_CACHE_TAG) ==="
+    echo "=== done: warmup-repo (/cache/crdroid persisted via read-write + $TARGET_REPO@$REPO_CACHE_TAG) ==="
     exit 0
 fi
 
@@ -905,7 +905,7 @@ fi
 df -h
 set -eu
 # 无论m成功或失败，当尚无远端L2基线、强制指定或本轮新增未命中达到阈值时，尽力刷新L2跨节点缓存；
-# 小幅增量构建跳过L2整包重传（L1 CoW卷已原生保留本轮新增缓存），避免大容量ccache拖慢发布。
+# 小幅增量构建跳过L2整包重传（L1节点持久卷已原生保留本轮新增缓存），避免大容量ccache拖慢发布。
 if [ "$NO_CCACHE" != "1" ] && [ -n "$CCD" ]; then
     need_ccache_upload=0
     if [ "$FORCE_CCACHE_UPLOAD" = "1" ] || [ "$CCACHE_L2_EXISTS" != "1" ]; then
@@ -918,7 +918,7 @@ if [ "$NO_CCACHE" != "1" ] && [ -n "$CCD" ]; then
             echo "警告：L2 ccache上传失败，不影响构建主流程"
         fi
     else
-        echo "ccache L2 upload skipped (l2_exists=$CCACHE_L2_EXISTS misses=${CCACHE_MISSES:-unknown} < threshold=$CCACHE_UPLOAD_MIN_MISSES; L1 CoW retained)"
+        echo "ccache L2 upload skipped (l2_exists=$CCACHE_L2_EXISTS misses=${CCACHE_MISSES:-unknown} < threshold=$CCACHE_UPLOAD_MIN_MISSES; L1 volume retained)"
     fi
 fi
 [ "$mrc" -eq 0 ] || die "m bacon superimage 失败（rc=$mrc）"
@@ -1176,6 +1176,6 @@ if [ "$MODE" = "canary" ]; then
 fi
 
 echo "=== done: $MODE $TAG (build_utc=$BUILD_UTC) ==="
-# 保留$SRC/out供CoW增量编译复用，仅清理体积庞大的打包zip与target_files_intermediates以控制卷占用
+# 保留$SRC/out供节点持久卷增量编译复用，仅清理体积庞大的打包zip与target_files_intermediates以控制卷占用
 rm -f "$OUT"/crDroidAndroid-*.zip "$OUT"/crDroidAndroid-*.zip.sha256sum
 rm -rf "$OUT/obj/PACKAGING/target_files_intermediates"

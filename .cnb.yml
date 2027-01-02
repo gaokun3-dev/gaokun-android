@@ -18,7 +18,7 @@
           timeout: 2h
           script: bash .cnb/scripts/build.sh
 
-  # 低核数预热 / 刷新 /cache/crdroid CoW 源码缓存卷（仅执行 repo init/sync）
+  # 低核数预热 / 刷新 /cache/crdroid 节点持久源码缓存卷（仅执行 repo init/sync）
   api_trigger_warmup_repo:
     - runner:
         tags: cnb:arch:amd64
@@ -26,7 +26,7 @@
       docker:
         build: .cnb/Dockerfile
         volumes:
-          - /cache/crdroid:copy-on-write
+          - /cache/crdroid:read-write
       env:
         GK3_BUILD_MODE: warmup-repo
       stages:
@@ -42,8 +42,8 @@
       docker:
         build: .cnb/Dockerfile
         volumes:
-          - /cache/crdroid:copy-on-write
-          - /cache/ccache:copy-on-write
+          - /cache/crdroid:read-write
+          - /cache/ccache:read-write
       stages:
         - name: build rom and kernel
           timeout: 4h
